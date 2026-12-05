@@ -5,7 +5,33 @@
   var CFG = window.BD_CONFIG || {};
   var SUPABASE_MODE = !!(CFG.SUPABASE_URL && CFG.SUPABASE_ANON_KEY);
   var DB_KEY = 'bd_income_db_v1', SESSION_KEY = 'bd_income_session_v1',
-      SB_SESSION_KEY = 'bd_income_sb_session_v1', PENDING_KEY = 'bd_income_pending_profile_v1';
+      SB_SESSION_KEY = 'bd_income_sb_session_v1', PENDING_KEY = 'bd_income_pending_profile_v1',
+      THEME_KEY = 'bd_income_theme_v1';
+
+  /* ---------------- theme (dark mode) ---------------- */
+  function currentTheme() {
+    return document.documentElement.getAttribute('data-theme') === 'dark'
+      ? 'dark' : 'light';
+  }
+  function applyTheme(theme) {
+    document.documentElement.setAttribute('data-theme', theme);
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', theme === 'dark' ? '#121714' : '#006A4E');
+  }
+  function initTheme() {
+    var saved = null;
+    try { saved = localStorage.getItem(THEME_KEY); } catch (e) { /* ignore */ }
+    if (saved === 'dark' || saved === 'light') { applyTheme(saved); return; }
+    var prefersDark = window.matchMedia &&
+      window.matchMedia('(prefers-color-scheme: dark)').matches;
+    applyTheme(prefersDark ? 'dark' : 'light');
+  }
+  function toggleTheme() {
+    var next = currentTheme() === 'dark' ? 'light' : 'dark';
+    applyTheme(next);
+    try { localStorage.setItem(THEME_KEY, next); } catch (e) { /* ignore */ }
+    render();
+  }
 
   /* ---------------- helpers ---------------- */
   function $(sel, el) { return (el || document).querySelector(sel); }
@@ -61,14 +87,23 @@
     copy: icon('<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>'),
     bell: icon('<path d="M6 9a6 6 0 0 1 12 0c0 5 2 6 2 6H4s2-1 2-6"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/>'),
     download: icon('<path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 21h16"/>'),
-    phone: icon('<rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/>')
+    phone: icon('<rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/>'),
+    moon: icon('<path d="M20 13.5A8.5 8.5 0 1 1 10.5 4a7 7 0 0 0 9.5 9.5z"/>'),
+    sun: icon('<circle cx="12" cy="12" r="4"/><path d="M12 2.5v2.5M12 19v2.5M2.5 12H5M19 12h2.5M5 5l1.8 1.8M17.2 17.2 19 19M19 5l-1.8 1.8M6.8 17.2 5 19"/>'),
+    clock: icon('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>'),
+    math: icon('<rect x="5" y="2.5" width="14" height="19" rx="2"/><path d="M8.5 6.5h7M8.5 11h.01M12 11h.01M15.5 11h.01M8.5 14.5h.01M12 14.5h.01M15.5 14.5h.01M8.5 18h.01M12 18h.01M15.5 18h.01"/>'),
+    memory: icon('<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>'),
+    megaphone: icon('<path d="m3 11 14-5v12L3 13z"/><path d="M7 13v5a2 2 0 0 0 4 0v-3.5M20.5 9.5a4 4 0 0 1 0 5"/>')
   };
   var LEDGER_LABELS = {
     referral: 'রেফার বোনাস', quiz: 'কুইজ', ad: 'অ্যাড দেখা', youtube: 'ইউটিউব টাস্ক',
     spin: 'স্পিন', checkin: 'ডেইলি চেক-ইন', mission: 'ডেইলি মিশন',
     scratch: 'স্ক্র্যাচ কার্ড', promo: 'প্রোমো কোড', social: 'সোশ্যাল টাস্ক',
     video: 'ভিডিও দেখা', proof: 'প্রুফ টাস্ক', level: 'লেভেল বোনাস',
-    commission: 'রেফার কমিশন', contest: 'কুইজ প্রতিযোগিতা',
+    commission: 'রেফার কমিশন', commission2: '২য় লেভেল কমিশন',
+    contest: 'কুইজ প্রতিযোগিতা', luckydraw: 'লাকি ড্র',
+    mystery: 'মিস্ট্রি বক্স', math: 'গণিত টাস্ক', hourly: 'ঘণ্টার বোনাস',
+    memory: 'মেমোরি গেম', campaign: 'ক্যাম্পেইন বোনাস',
     withdraw_request: 'উইথড্র রিকোয়েস্ট',
     withdraw_refund: 'উইথড্র ফেরত', admin_adjust: 'অ্যাডমিন অ্যাডজাস্ট'
   };
@@ -87,6 +122,10 @@
   var countdownTimer = null;
   var spinRotation = 0, spinBusy = false, spinResult = '';
   var scratchBusy = false, scratchResult = null; // {prize}
+  var mysteryBusy = false, mysteryResult = null; // {prize}
+  var mathSession = null;    // {challengeId, question, result}
+  var memorySession = null;  // {challengeId, sequence, phase, entered, result}
+  var memoryTimer = null;
   var adminUserSearch = '', adminAdjustUserId = null;
   var editingQuizId = null, editingTask = null; // {kind,id}
   var editingPromoId = null, editingProofId = null;
@@ -148,6 +187,12 @@
       commissionTotal: me ? C.round2(db.ledger.filter(function (l) {
         return l.userId === me.id && l.type === 'commission';
       }).reduce(function (sum, l) { return sum + l.amount; }, 0)) : 0,
+      commission2Total: me ? C.round2(db.ledger.filter(function (l) {
+        return l.userId === me.id && l.type === 'commission2';
+      }).reduce(function (sum, l) { return sum + l.amount; }, 0)) : 0,
+      tickets: me ? db.supportTickets.filter(function (t) { return t.userId === me.id; }).slice().reverse() : [],
+      luckyDraw: me ? C.luckyDrawInfo(db, me.id) : null,
+      hourly: me ? C.hourlyState(db, me.id) : null,
       notifications: me ? C.notificationsFor(db, me.id).list : [],
       unreadNotifications: me ? C.notificationsFor(db, me.id).unread : 0,
       contest: me ? C.contestInfo(db, me.id) : null,
@@ -177,6 +222,17 @@
           var t = db.proofTasks.find(function (x) { return x.id === s.taskId; });
           return Object.assign({}, s, { userName: u ? u.name : '', userPhone: u ? u.phone : '', taskTitle: t ? t.title : '', reward: t ? t.reward : 0 });
         }),
+        tickets: db.supportTickets.slice().reverse().map(function (t) {
+          var u = C.findUser(db, t.userId);
+          return Object.assign({}, t, { userName: u ? u.name : '', userPhone: u ? u.phone : '' });
+        }),
+        luckyDraw: {
+          current: C.luckyDrawInfo(db, null),
+          draws: db.luckyDraws.slice().reverse().slice(0, 20).map(function (d) {
+            var u = C.findUser(db, d.userId);
+            return Object.assign({}, d, { userName: u ? u.name : '' });
+          })
+        },
         report7: C.report7(db),
         notifications: db.notifications.slice().reverse().slice(0, 50).map(function (n) {
           var u = n.userId ? C.findUser(db, n.userId) : null;
@@ -228,7 +284,8 @@
     return { user: null, settings: C.defaultSettings(), quizQuestions: [], adTasks: [], ytTasks: [],
       socialTasks: [], videoTasks: [], proofTasks: [], proofSubmissions: [],
       ledger: [], withdraws: [], referrals: [], claims: [],
-      commissionTotal: 0, notifications: [], unreadNotifications: 0, contest: null,
+      commissionTotal: 0, commission2Total: 0, tickets: [], luckyDraw: null,
+      hourly: null, notifications: [], unreadNotifications: 0, contest: null,
       checkin: null, mission: null, leaderboard: null, admin: null };
   }
   function normalizeState(state) {
@@ -338,6 +395,8 @@
           '<span><span class="brand-name">BD <b>INCOME</b></span><br>' +
           '<span class="brand-sub">' + (isAdmin ? 'অ্যাডমিন প্যানেল' : 'কুইজ • টাস্ক • রেফার') + '</span></span>' +
         '</a><div class="topbar-spacer"></div>' +
+        '<button class="theme-btn" data-action="theme-toggle" aria-label="ডার্ক মোড চালু/বন্ধ করুন" title="ডার্ক মোড">' +
+          (currentTheme() === 'dark' ? ICONS.sun : ICONS.moon) + '</button>' +
         (S && S.user && !isAdmin
           ? '<button class="bell-btn" data-action="go" data-view="notifications" aria-label="নোটিফিকেশন">' +
             ICONS.bell +
@@ -507,6 +566,39 @@
       (lb.myReferRank && lb.myReferRank > 10 ? '<p class="small muted">আপনার অবস্থান: ' + lb.myReferRank + ' নম্বর</p>' : '') +
       '</div></div></div>';
   }
+  function campaignBanner() {
+    var s = S.settings;
+    if (!s.campaignEnabled) return '';
+    return '<div class="card campaign-card"><div class="row">' +
+      '<span class="ic gold-bg">' + ICONS.megaphone + '</span>' +
+      '<div class="grow"><h3 style="margin:0">' +
+      esc(s.campaignTitle || 'বিশেষ ক্যাম্পেইন চলছে!') + '</h3>' +
+      '<div class="small muted">' + esc(s.campaignText || '') +
+      (s.campaignText ? ' ' : '') +
+      'ক্যাম্পেইন চলাকালে প্রতিটি আয়ে বাড়তি <b>' +
+      (s.campaignBonusPercent == null ? 0 : s.campaignBonusPercent) +
+      '% বোনাস</b> পাবেন।</div></div></div></div>';
+  }
+  function luckyDrawCard() {
+    var d = S.luckyDraw;
+    if (!d) return '';
+    var prev = '';
+    if (d.previousWinner) {
+      prev = '<hr class="sep"><p class="small" style="margin:0">গত সপ্তাহের বিজয়ী: <b>' +
+        esc(d.previousWinner.name) + '</b> — ' + money(d.previousWinner.amount) +
+        ' (' + d.previousWinner.tickets + '/' + d.previousWinner.totalTickets + ' টিকিট)</p>';
+    } else if (d.previousTotalTickets > 0) {
+      prev = '<hr class="sep"><p class="small muted" style="margin:0">গত সপ্তাহের ড্র শীঘ্রই হবে — ' +
+        d.previousParticipants + ' জন অংশ নিয়েছেন, মোট ' + d.previousTotalTickets + 'টি টিকিট।</p>';
+    }
+    return '<div class="card"><div class="row"><span class="ic gold-bg">' + ICONS.ticket + '</span>' +
+      '<div class="grow"><h3 style="margin:0">সাপ্তাহিক লাকি ড্র</h3>' +
+      '<div class="small muted">সোম–রবি (ঢাকা সময়) • পুরস্কার <b>' + money(d.prize) + '</b> (১ জন বিজয়ী)</div></div>' +
+      '<span class="badge gold">আমার টিকিট: ' + d.myTickets + 'টি</span></div>' +
+      '<p class="small" style="margin:10px 0 0">প্রতিদিন চেক-ইনে <b>১ টিকিট</b>, প্রতি ৫টি সঠিক কুইজ উত্তরে <b>১ টিকিট</b>। ' +
+      'এই সপ্তাহে মোট <b>' + d.totalTickets + 'টি টিকিট</b>, অংশগ্রহণকারী <b>' + d.participants + ' জন</b>। ' +
+      'টিকিট যত বেশি, জেতার সম্ভাবনা তত বেশি।</p>' + prev + '</div>';
+  }
   function promoCard() {
     return '<div class="card"><div class="row"><span class="ic">' + ICONS.ticket + '</span>' +
       '<div class="grow"><h3 style="margin:0">প্রোমো কোড</h3>' +
@@ -528,6 +620,8 @@
       (tg ? '<a class="btn gold small-btn" href="' + esc(tg) + '" target="_blank" rel="noopener">' +
         ICONS.telegram + ' টেলিগ্রামে জয়েন করুন</a>' : '') +
       (wa ? '<a class="btn plain small-btn" href="' + esc(waHref) + '" target="_blank" rel="noopener">WhatsApp</a>' : '') +
+      '<button class="btn plain small-btn" data-action="go" data-view="support">' +
+      ICONS.support + ' সাপোর্ট টিকিট</button>' +
       '</div></div></div>';
   }
   function homeView() {
@@ -536,8 +630,13 @@
     var adLeft = Math.max(0, s.adDailyLimit - claimsToday('ad').length);
     var spinLeft = Math.max(0, s.spinDailyLimit - claimsToday('spin').length);
     var scratchLeft = Math.max(0, (s.scratchDailyLimit || 2) - claimsToday('scratch').length);
+    var mysteryLeft = Math.max(0, (s.mysteryDailyLimit == null ? 1 : s.mysteryDailyLimit) - claimsToday('mystery').length);
+    var mathLeft = Math.max(0, (s.mathDailyLimit == null ? 10 : s.mathDailyLimit) - claimsToday('math').length);
+    var memoryLeft = Math.max(0, (s.memoryDailyLimit == null ? 3 : s.memoryDailyLimit) - claimsToday('memory').length);
+    var hourlyLeft = Math.max(0, (s.hourlyDailyLimit == null ? 8 : s.hourlyDailyLimit) - claimsToday('hourly').length);
     var html = '';
     if (s.notice) html += '<div class="notice-box">' + esc(s.notice) + '</div>';
+    html += campaignBanner();
     html += '<div class="card wallet-card">' +
       '<div class="label">আসসালামু আলাইকুম, ' + esc(u.name.split(' ')[0]) + ' — আপনার ব্যালেন্স ' + levelBadge(u) + '</div>' +
       '<div class="amount">' + money(u.balance) + '</div>' +
@@ -556,8 +655,12 @@
       earnTile('social', ICONS.social, true, 'সোশ্যাল টাস্ক', 'ফলো/জয়েন টাস্ক', S.socialTasks.length ? S.socialTasks.length + 'টি টাস্ক আছে' : 'শীঘ্রই আসছে') +
       earnTile('video', ICONS.video, false, 'ভিডিও দেখুন', 'ভিডিও দেখে আয়', S.videoTasks.length ? S.videoTasks.length + 'টি ভিডিও আছে' : 'শীঘ্রই আসছে') +
       earnTile('proof', ICONS.camera, true, 'প্রুফ টাস্ক', 'প্রুফ জমা দিয়ে আয়', S.proofTasks.length ? S.proofTasks.length + 'টি টাস্ক আছে' : 'শীঘ্রই আসছে') +
+      earnTile('mystery', ICONS.gift, true, 'মিস্ট্রি বক্স', 'বাক্স খুলে সর্বোচ্চ ' + money(s.mysteryMaxPrize == null ? 10 : s.mysteryMaxPrize), 'আজ বাকি ' + mysteryLeft + 'টি বক্স') +
+      earnTile('math', ICONS.math, false, 'গণিত টাস্ক', 'সঠিক উত্তরে ' + money(s.mathReward == null ? 0.5 : s.mathReward), 'আজ বাকি ' + mathLeft + 'টি') +
+      earnTile('memory', ICONS.memory, true, 'মেমোরি গেম', 'সংখ্যা মনে রেখে ' + money(s.memoryReward == null ? 1 : s.memoryReward), 'আজ বাকি ' + memoryLeft + 'টি রাউন্ড') +
+      earnTile('hourly', ICONS.clock, false, 'ঘণ্টার বোনাস', 'প্রতি ঘণ্টায় ' + money(s.hourlyBonus == null ? 0.5 : s.hourlyBonus), 'আজ বাকি ' + hourlyLeft + 'বার') +
       '</div>';
-    html += contestCard() + leaderboardCard() + promoCard() + apkDownloadCard() + supportCard();
+    html += luckyDrawCard() + contestCard() + leaderboardCard() + promoCard() + apkDownloadCard() + supportCard();
     html += '<div class="card mt"><div class="row"><div class="grow">' +
       '<h3>বন্ধুকে রেফার করুন, ' + money(s.referralBonus) + ' পান</h3>' +
       '<p class="muted small" style="margin:0">বন্ধু আপনার কোডে অ্যাকাউন্ট খুলে টেলিগ্রামে জয়েন করে প্রথম আয়ের কাজ শেষ করলেই ' +
@@ -579,7 +682,9 @@
   /* ---------------- earn views ---------------- */
   function earnChips() {
     var tabs = [['quiz', 'কুইজ'], ['ad', 'অ্যাড দেখুন'], ['youtube', 'ইউটিউব'], ['spin', 'স্পিন'],
-      ['scratch', 'স্ক্র্যাচ কার্ড'], ['social', 'সোশ্যাল টাস্ক'], ['video', 'ভিডিও দেখুন'], ['proof', 'প্রুফ টাস্ক']];
+      ['scratch', 'স্ক্র্যাচ কার্ড'], ['mystery', 'মিস্ট্রি বক্স'], ['math', 'গণিত টাস্ক'],
+      ['memory', 'মেমোরি গেম'], ['hourly', 'ঘণ্টার বোনাস'],
+      ['social', 'সোশ্যাল টাস্ক'], ['video', 'ভিডিও দেখুন'], ['proof', 'প্রুফ টাস্ক']];
     return '<div class="chips">' + tabs.map(function (t) {
       return '<button class="chip' + (earnTab === t[0] ? ' active' : '') + '" data-action="earn-tab" data-tab="' + t[0] + '">' + t[1] + '</button>';
     }).join('') + '</div>';
@@ -594,6 +699,10 @@
     else if (earnTab === 'social') body = taskListView('social');
     else if (earnTab === 'video') body = taskListView('video');
     else if (earnTab === 'proof') body = proofView();
+    else if (earnTab === 'mystery') body = mysteryView();
+    else if (earnTab === 'math') body = mathView();
+    else if (earnTab === 'memory') body = memoryView();
+    else if (earnTab === 'hourly') body = hourlyView();
     return '<h2 style="margin:2px 2px 12px">আয় করুন</h2>' + earnChips() + body;
   }
 
@@ -782,6 +891,167 @@
       '</div>';
   }
 
+  function mysteryView() {
+    var s = S.settings;
+    var limit = s.mysteryDailyLimit == null ? 1 : s.mysteryDailyLimit;
+    var left = Math.max(0, limit - claimsToday('mystery').length);
+    var maxPrize = s.mysteryMaxPrize == null ? 10 : s.mysteryMaxPrize;
+    var boxInner;
+    if (mysteryBusy) {
+      boxInner = '<div class="mystery-box opening"><span>বাক্স খোলা হচ্ছে…</span></div>';
+    } else if (mysteryResult) {
+      boxInner = '<div class="mystery-box revealed"><span class="mystery-prize">' +
+        (mysteryResult.prize > 0 ? money(mysteryResult.prize) : '০ টাকা') + '</span>' +
+        '<span class="small muted">' + (mysteryResult.prize > 0 ? 'ব্যালেন্সে যোগ হয়েছে' : 'এবার পুরস্কার পাননি') + '</span></div>';
+    } else {
+      boxInner = '<div class="mystery-box"><span class="mystery-q">?</span>' +
+        '<span class="small">বাক্সে কী আছে কেউ জানে না!</span></div>';
+    }
+    return '<div class="card center"><h2>মিস্ট্রি বক্স</h2>' +
+      '<p class="muted">প্রতিদিন ' + limit + 'টি ফ্রি বক্স। আজ বাকি আছে <b>' + left + 'টি</b>। ' +
+      'পুরস্কার ০–' + money(maxPrize) + ' পর্যন্ত হতে পারে।</p>' +
+      boxInner +
+      '<button class="btn gold" data-action="mystery" ' + (left <= 0 || mysteryBusy ? 'disabled' : '') + '>' +
+      (mysteryBusy ? 'খোলা হচ্ছে…' : left <= 0 ? 'আজকের বক্স শেষ' : mysteryResult ? 'আরেকটি বক্স খুলুন' : 'বক্স খুলুন') + '</button>' +
+      (left <= 0 ? '<p class="small muted mt">আগামীকাল আবার ' + limit + 'টি বক্স পাবেন।</p>' : '') +
+      '</div>';
+  }
+
+  function mathView() {
+    var s = S.settings;
+    var limit = s.mathDailyLimit == null ? 10 : s.mathDailyLimit;
+    var left = Math.max(0, limit - claimsToday('math').length);
+    var reward = s.mathReward == null ? 0.5 : s.mathReward;
+    var head = '<div class="card center"><h2>গণিত টাস্ক</h2>' +
+      '<p class="muted">সহজ যোগ, বিয়োগ আর গুণ — সঠিক উত্তরে <b>' + money(reward) + '</b>। ' +
+      'ভুল উত্তরেও একটি সুযোগ শেষ হবে। আজ বাকি আছে <b>' + left + 'টি</b>।</p>';
+    if (mathSession && mathSession.result) {
+      var r = mathSession.result;
+      return head + '<div class="' + (r.correct ? 'success-box' : 'error-box') + '">' +
+        (r.correct ? 'সঠিক উত্তর! ' + money(r.reward) + ' ব্যালেন্সে যোগ হয়েছে।'
+          : 'ভুল উত্তর। সঠিক উত্তর ছিল ' + r.correctAnswer + '।') + '</div>' +
+        (left > 0 ? '<button class="btn" data-action="math-start">পরের প্রশ্ন</button>' : '') +
+        '</div>';
+    }
+    if (mathSession && mathSession.challengeId) {
+      return head + '<div class="math-question">' + esc(mathSession.question) + '</div>' +
+        '<form data-form="math-answer" class="copy-row" style="max-width:320px;margin:0 auto">' +
+        '<input type="number" name="answer" required inputmode="numeric" placeholder="উত্তর লিখুন" autofocus>' +
+        '<button class="btn" type="submit">জমা দিন</button></form></div>';
+    }
+    return head + (left > 0
+      ? '<button class="btn" data-action="math-start">প্রশ্ন নিন</button>'
+      : '<p class="badge gold">আজকের গণিত টাস্ক শেষ — আগামীকাল আবার আসুন</p>') + '</div>';
+  }
+
+  function memoryView() {
+    var s = S.settings;
+    var limit = s.memoryDailyLimit == null ? 3 : s.memoryDailyLimit;
+    var left = Math.max(0, limit - claimsToday('memory').length);
+    var reward = s.memoryReward == null ? 1 : s.memoryReward;
+    var head = '<div class="card center"><h2>মেমোরি গেম</h2>' +
+      '<p class="muted">৫টি সংখ্যা ৪ সেকেন্ড দেখানো হবে — মনে রেখে ঠিকঠাক বসান, পাবেন <b>' +
+      money(reward) + '</b>। ভুল হলেও একটি সুযোগ শেষ হবে। আজ বাকি আছে <b>' + left + 'টি রাউন্ড</b>।</p>';
+    if (memorySession && memorySession.phase === 'done') {
+      var r = memorySession.result;
+      return head + '<div class="' + (r.correct ? 'success-box' : 'error-box') + '">' +
+        (r.correct ? 'দারুণ! ঠিকঠাক মনে রেখেছেন। ' + money(r.reward) + ' ব্যালেন্সে যোগ হয়েছে।'
+          : 'মিলল না। আবার চেষ্টা করুন!') + '</div>' +
+        (left > 0 ? '<button class="btn" data-action="memory-start">আবার খেলুন</button>' : '') +
+        '</div>';
+    }
+    if (memorySession && memorySession.phase === 'show') {
+      return head + '<p class="small muted">মনে রাখুন…</p>' +
+        '<div class="memory-sequence">' + memorySession.sequence.map(function (d) {
+          return '<span>' + d + '</span>';
+        }).join('') + '</div></div>';
+    }
+    if (memorySession && memorySession.phase === 'input') {
+      var entered = memorySession.entered || '';
+      var slots = [0, 1, 2, 3, 4].map(function (i) {
+        return '<span class="' + (entered[i] ? 'filled' : '') + '">' +
+          (entered[i] || '·') + '</span>';
+      }).join('');
+      var pad = [1, 2, 3, 4, 5, 6, 7, 8, 9].map(function (d) {
+        return '<button type="button" class="memory-key" data-action="memory-pad" data-digit="' + d + '">' + d + '</button>';
+      }).join('');
+      return head + '<p class="small muted">যে সংখ্যাগুলো দেখেছিলেন, সেগুলো বসান:</p>' +
+        '<div class="memory-sequence input">' + slots + '</div>' +
+        '<div class="memory-pad">' + pad +
+        '<button type="button" class="memory-key plain" data-action="memory-clear">মুছুন</button>' +
+        '<button type="button" class="memory-key plain" data-action="memory-back">←</button>' +
+        '</div></div>';
+    }
+    return head + (left > 0
+      ? '<button class="btn" data-action="memory-start">খেলা শুরু করুন</button>'
+      : '<p class="badge gold">আজকের মেমোরি গেম শেষ — আগামীকাল আবার আসুন</p>') + '</div>';
+  }
+
+  function hourlyInfo() {
+    if (S.hourly) return S.hourly;
+    var s = S.settings;
+    return {
+      claimedToday: claimsToday('hourly').length,
+      limit: s.hourlyDailyLimit == null ? 8 : s.hourlyDailyLimit,
+      reward: s.hourlyBonus == null ? 0.5 : s.hourlyBonus,
+      nextAvailableAt: null, canClaim: true
+    };
+  }
+  function hourlyView() {
+    var h = hourlyInfo();
+    var left = Math.max(0, h.limit - h.claimedToday);
+    var body;
+    if (left <= 0) {
+      body = '<p class="badge gold">আজকের ঘণ্টার বোনাস শেষ — আগামীকাল আবার আসুন</p>';
+    } else if (h.canClaim) {
+      body = '<button class="btn gold" data-action="hourly-claim">বোনাস নিন — ' + money(h.reward) + '</button>';
+    } else {
+      body = '<p class="muted">পরবর্তী বোনাস পেতে অপেক্ষা করুন:</p>' +
+        '<div class="hourly-countdown" id="hourlyCountdown" data-next="' +
+        esc(h.nextAvailableAt || '') + '">--:--</div>' +
+        '<button class="btn gold" disabled>অপেক্ষা করুন…</button>';
+    }
+    return '<div class="card center"><h2>ঘণ্টার বোনাস</h2>' +
+      '<p class="muted">প্রতি ঘণ্টায় একবার <b>' + money(h.reward) + '</b> ফ্রি বোনাস। ' +
+      'দিনে সর্বোচ্চ ' + h.limit + 'বার — আজ নিয়েছেন ' + h.claimedToday + 'বার, বাকি আছে <b>' + left + 'বার</b>।</p>' +
+      body + '</div>';
+  }
+
+  function ticketStatusBadge(status) {
+    return status === 'answered' ? '<span class="badge green">উত্তর এসেছে</span>'
+      : status === 'closed' ? '<span class="badge">বন্ধ</span>'
+      : '<span class="badge gold">অপেক্ষমাণ</span>';
+  }
+  function supportView() {
+    var tickets = S.tickets || [];
+    var open = tickets.filter(function (t) { return t.status !== 'closed'; }).length;
+    var html = '<h2 style="margin:2px 2px 12px">সাপোর্ট টিকিট</h2>' +
+      '<div class="card"><h3>নতুন টিকিট খুলুন</h3>' +
+      '<p class="muted small">সমস্যাটা লিখে পাঠান — অ্যাডমিন উত্তর দিলে নোটিফিকেশন পাবেন। ' +
+      'একসঙ্গে সর্বোচ্চ ৩টি টিকিট খোলা রাখা যায় (এখন খোলা আছে ' + open + 'টি)।</p>' +
+      '<form data-form="ticket-create">' +
+      '<label class="field">বিষয়<input type="text" name="subject" required minlength="3" maxlength="120" ' +
+      'placeholder="যেমন: উইথড্র পেমেন্ট পাইনি"></label>' +
+      '<label class="field">বিস্তারিত লিখুন<textarea name="message" required minlength="5" maxlength="1000" rows="4" ' +
+      'placeholder="সমস্যাটা বিস্তারিত লিখুন"></textarea></label>' +
+      '<button class="btn" type="submit">টিকিট পাঠান</button></form></div>';
+    html += '<div class="card"><h3>আমার টিকিট (' + tickets.length + 'টি)</h3>' +
+      (tickets.length ? tickets.map(function (t) {
+        return '<div class="list-row"><div class="grow">' +
+          '<div class="title">' + esc(t.subject) + '</div>' +
+          '<div class="small muted">' + esc(t.message) + '</div>' +
+          (t.adminReply ? '<div class="ticket-reply"><b>অ্যাডমিনের উত্তর:</b> ' + esc(t.adminReply) + '</div>' : '') +
+          '<div class="small muted">' + fmtDate(t.createdAt) + '</div></div>' +
+          '<div style="text-align:right">' + ticketStatusBadge(t.status) +
+          (t.status !== 'closed'
+            ? '<div class="mt"><button class="btn plain small-btn" data-action="ticket-close" data-id="' + t.id + '">বন্ধ করুন</button></div>'
+            : '') + '</div></div>';
+      }).join('')
+        : '<div class="empty"><div class="big">কোনো টিকিট নেই</div>সমস্যা হলে উপরের ফর্ম থেকে জানান।</div>') +
+      '</div>';
+    return html;
+  }
+
   /* ---------------- wallet / refer / profile ---------------- */
   function walletView() {
     var s = S.settings, u = S.user;
@@ -840,7 +1110,11 @@
       '<hr class="sep"><p style="margin:0">এর পাশাপাশি রেফার করা বন্ধুর প্রতিটি আয়ের <b>' +
       (s.referralCommissionPercent == null ? 5 : s.referralCommissionPercent) +
       '% কমিশন</b> আপনি পাবেন।<br>এ পর্যন্ত মোট কমিশন পেয়েছেন <b>' +
-      money(S.commissionTotal || 0) + '</b>।</p></div>';
+      money(S.commissionTotal || 0) + '</b>।</p>' +
+      '<p class="small muted" style="margin:8px 0 0">আর আপনার রেফার করা বন্ধু যাদের রেফার করবে, ' +
+      'তাদের আয়ের <b>' + (s.referralCommission2Percent == null ? 2 : s.referralCommission2Percent) +
+      '% ২য় লেভেল কমিশন</b>ও আপনি পাবেন। এ পর্যন্ত ২য় লেভেল কমিশন পেয়েছেন <b>' +
+      money(S.commission2Total || 0) + '</b>।</p></div>';
     html += '<div class="card"><h3>আপনার রেফার (' + S.referrals.length + ' জন • পেয়েছেন ' + money(totalRefEarn) +
       (pending.length ? ' • অপেক্ষমাণ ' + money(pendingAmount) : '') + ')</h3>' +
       (S.referrals.length ? S.referrals.map(function (r) {
@@ -872,6 +1146,14 @@
       '<div class="list-row"><div class="grow"><div class="title">রেফার কোড</div></div><b>' + esc(u.referralCode) + '</b></div>' +
       '<div class="list-row"><div class="grow"><div class="title">টেলিগ্রাম জয়েন</div></div>' +
         (u.telegramJoined ? '<span class="badge green">জয়েন করেছেন</span>' : '<span class="badge red">জয়েন করেননি</span>') + '</div>' +
+      '<div class="list-row"><div class="grow"><div class="title">ডার্ক মোড</div>' +
+        '<div class="small muted">চোখের আরামের জন্য গাঢ় রঙের থিম</div></div>' +
+        '<button class="btn plain small-btn" data-action="theme-toggle">' +
+        (currentTheme() === 'dark' ? ICONS.sun + ' লাইট মোড' : ICONS.moon + ' ডার্ক মোড') + '</button></div>' +
+      '<div class="list-row"><div class="grow"><div class="title">সাপোর্ট টিকিট</div>' +
+        '<div class="small muted">সমস্যা জানান, অ্যাডমিন উত্তর দেবেন</div></div>' +
+        '<button class="btn plain small-btn" data-action="go" data-view="support">' +
+        ICONS.support + ' টিকিট খুলুন</button></div>' +
       '<div class="list-row"><div class="grow"><div class="title">টেলিগ্রাম চ্যানেল</div>' +
         '<div class="small muted">আপডেট ও পেমেন্টের খবরের জন্য চ্যানেলে জয়েন করুন</div></div>' +
         '<a class="btn gold small-btn" href="' + esc(telegramLink()) + '" target="_blank" rel="noopener">' +
@@ -931,6 +1213,7 @@
       ['quiz', 'কুইজ'], ['ad', 'অ্যাড টাস্ক'], ['youtube', 'ইউটিউব টাস্ক'],
       ['social', 'সোশ্যাল টাস্ক'], ['video', 'ভিডিও টাস্ক'], ['proof', 'প্রুফ টাস্ক'],
       ['promo', 'প্রোমো কোড'], ['contest', 'কুইজ প্রতিযোগিতা'],
+      ['luckydraw', 'লাকি ড্র'], ['tickets', 'সাপোর্ট টিকিট'],
       ['notifications', 'নোটিফিকেশন'], ['reports', 'রিপোর্ট'],
       ['settings', 'সেটিংস'], ['ledger', 'লেজার ও ব্যাকআপ']];
     var html = '<div class="admin-head"><img src="logo-192.png" alt="">' +
@@ -944,6 +1227,7 @@
       var badge = '';
       if (t[0] === 'withdraws' && S.admin.stats.pendingWithdraws) badge = ' (' + S.admin.stats.pendingWithdraws + ')';
       if (t[0] === 'proof' && S.admin.stats.pendingProofs) badge = ' (' + S.admin.stats.pendingProofs + ')';
+      if (t[0] === 'tickets' && S.admin.stats.openTickets) badge = ' (' + S.admin.stats.openTickets + ')';
       return '<button class="chip' + (adminTab === t[0] ? ' active' : '') + '" data-action="admin-tab" data-tab="' + t[0] + '">' + t[1] + badge + '</button>';
     }).join('') + '</div>';
     if (adminTab === 'dashboard') html += adminDashboard();
@@ -957,6 +1241,8 @@
     else if (adminTab === 'proof') html += adminProof();
     else if (adminTab === 'promo') html += adminPromo();
     else if (adminTab === 'contest') html += adminContest();
+    else if (adminTab === 'luckydraw') html += adminLuckyDraw();
+    else if (adminTab === 'tickets') html += adminTickets();
     else if (adminTab === 'notifications') html += adminNotifications();
     else if (adminTab === 'reports') html += adminReports();
     else if (adminTab === 'settings') html += adminSettings();
@@ -979,6 +1265,8 @@
       statCard(money(st.todayEarned), 'আজকের দেওয়া পুরস্কার') +
       statCard((st.pendingProofs || 0) + 'টি', 'অপেক্ষমাণ প্রুফ যাচাই') +
       statCard((st.pendingReferrals || 0) + 'টি', 'অপেক্ষমাণ রেফার বোনাস') +
+      statCard((st.openTickets || 0) + 'টি', 'খোলা সাপোর্ট টিকিট') +
+      statCard((st.drawTicketsThisWeek || 0) + 'টি', 'এই সপ্তাহের লাকি ড্র টিকিট') +
       statCard(SUPABASE_MODE ? 'Supabase' : 'লোকাল', 'ডাটাবেস মোড') +
       '</div>';
     var pending = S.admin.withdraws.filter(function (w) { return w.status === 'pending'; });
@@ -1256,6 +1544,60 @@
     }
     return html;
   }
+  function adminTickets() {
+    var tickets = S.admin.tickets || [];
+    return '<div class="card"><h3>সাপোর্ট টিকিট (' + tickets.length + 'টি)</h3>' +
+      '<p class="muted small">ইউজারের সমস্যা পড়ে উত্তর দিন — উত্তর গেলে ইউজার নোটিফিকেশন পাবেন। ' +
+      'সমাধান হয়ে গেলে টিকিট বন্ধ করে দিন।</p>' +
+      (tickets.length ? tickets.map(function (t) {
+        return '<div class="list-row"><div class="grow">' +
+          '<div class="title">' + esc(t.userName || '') + ' — ' + esc(t.subject) + '</div>' +
+          '<div class="small muted">' + esc(t.userPhone || '') + ' • ' + fmtDate(t.createdAt) + '</div>' +
+          '<div class="small">' + esc(t.message) + '</div>' +
+          (t.adminReply ? '<div class="ticket-reply"><b>আপনার উত্তর:</b> ' + esc(t.adminReply) + '</div>' : '') +
+          (t.status !== 'closed'
+            ? '<form data-form="ticket-reply" class="mt"><input type="hidden" name="id" value="' + t.id + '">' +
+              '<label class="field">উত্তর লিখুন<textarea name="reply" required maxlength="1000" rows="2" ' +
+              'placeholder="ইউজারকে উত্তর দিন"></textarea></label>' +
+              '<div class="row"><button class="btn small-btn" type="submit">উত্তর পাঠান</button>' +
+              '<button class="btn plain small-btn" type="button" data-action="admin-ticket-close" data-id="' + t.id + '">টিকিট বন্ধ করুন</button></div></form>'
+            : '') +
+          '</div>' + ticketStatusBadge(t.status) + '</div>';
+      }).join('')
+        : '<div class="empty"><div class="big">কোনো সাপোর্ট টিকিট নেই</div></div>') + '</div>';
+  }
+  function adminLuckyDraw() {
+    var ld = S.admin.luckyDraw || { current: null, draws: [] };
+    var c = ld.current || {};
+    var html = '<div class="card"><h3>সাপ্তাহিক লাকি ড্র</h3>' +
+      '<p class="muted small">টিকিট: প্রতিদিন চেক-ইনে ১টি, প্রতি ৫টি সঠিক কুইজ উত্তরে ১টি (সোম–রবি, ঢাকা সময়)। ' +
+      'পুরস্কার <b>' + money(c.prize == null ? 200 : c.prize) + '</b> — সেটিংস থেকে বদলানো যায়। ' +
+      'ড্রতে টিকিটের অনুপাতে একজন বিজয়ী বেছে নেওয়া হয়।</p>' +
+      '<div class="stat-grid">' +
+      statCard((c.totalTickets || 0) + 'টি', 'চলতি সপ্তাহের টিকিট') +
+      statCard((c.participants || 0) + ' জন', 'চলতি সপ্তাহের অংশগ্রহণকারী') +
+      statCard((c.previousTotalTickets || 0) + 'টি', 'গত সপ্তাহের টিকিট') +
+      statCard((c.previousParticipants || 0) + ' জন', 'গত সপ্তাহের অংশগ্রহণকারী') +
+      '</div>' +
+      (c.previousDrawn && c.previousWinner
+        ? '<p><span class="badge green">গত সপ্তাহের ড্র হয়ে গেছে</span> বিজয়ী: <b>' +
+          esc(c.previousWinner.name) + '</b> — ' + money(c.previousWinner.amount) + '</p>'
+        : (c.previousTotalTickets > 0
+          ? '<p><button class="btn gold" data-action="lucky-draw">গত সপ্তাহের ড্র করুন</button></p>' +
+            '<p class="small muted">বাটনে চাপ দিলে বিজয়ীর ব্যালেন্সে পুরস্কার যাবে ও নোটিফিকেশন পাবেন। ' +
+            'একই সপ্তাহে দুইবার ড্র হবে না।</p>'
+          : '<p class="muted">গত সপ্তাহে কারো টিকিট ছিল না — ড্র করার কিছু নেই।</p>')) +
+      '</div>';
+    if (ld.draws && ld.draws.length) {
+      html += '<div class="card"><h3>আগের ড্র</h3>' + ld.draws.map(function (d) {
+        return '<div class="list-row"><div class="grow"><div class="title">' +
+          esc(d.userName || '') + '</div><div class="small muted">সপ্তাহ ' +
+          esc(d.weekStart) + ' • ' + d.tickets + '/' + d.totalTickets + ' টিকিট • ' +
+          fmtDate(d.createdAt) + '</div></div><b>' + money(d.amount) + '</b></div>';
+      }).join('') + '</div>';
+    }
+    return html;
+  }
   function adminNotifications() {
     var list = S.admin.notifications || [];
     return '<div class="card"><h3>সব ইউজারকে নোটিফিকেশন পাঠান</h3>' +
@@ -1283,12 +1625,12 @@
     var W = 640, H = 220, pad = 34, groupW = (W - pad * 2) / Math.max(1, rows.length);
     var barW = Math.min(16, groupW / 4);
     var series = [
-      ['newUsers', '#006A4E', 'নতুন ইউজার'],
+      ['newUsers', '#1F9D74', 'নতুন ইউজার'],
       ['earned', '#C9A227', 'দেওয়া পুরস্কার (টাকা)'],
       ['withdrawn', '#B03A2E', 'পেমেন্ট (টাকা)']
     ];
     var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" class="report-chart" role="img" aria-label="গত ৭ দিনের রিপোর্ট চার্ট">';
-    svg += '<line x1="' + pad + '" y1="' + (H - 28) + '" x2="' + (W - pad) + '" y2="' + (H - 28) + '" stroke="#D8E2DC"/>';
+    svg += '<line x1="' + pad + '" y1="' + (H - 28) + '" x2="' + (W - pad) + '" y2="' + (H - 28) + '" style="stroke:var(--line)"/>';
     rows.forEach(function (r, i) {
       var gx = pad + i * groupW + groupW / 2;
       series.forEach(function (s, j) {
@@ -1298,7 +1640,7 @@
         svg += '<rect x="' + x + '" y="' + (H - 28 - h) + '" width="' + barW + '" height="' + h +
           '" rx="3" fill="' + s[1] + '"><title>' + r.date + ' • ' + s[2] + ': ' + v + '</title></rect>';
       });
-      svg += '<text x="' + gx + '" y="' + (H - 10) + '" text-anchor="middle" font-size="11" fill="#5B6B62">' +
+      svg += '<text x="' + gx + '" y="' + (H - 10) + '" text-anchor="middle" font-size="11" style="fill:var(--muted)">' +
         esc(String(r.date).slice(5)) + '</text>';
     });
     svg += '</svg>';
@@ -1346,7 +1688,27 @@
       numField('contestPrize2', 'কুইজ প্রতিযোগিতা ২য় পুরস্কার (টাকা)', s.contestPrize2) +
       numField('contestPrize3', 'কুইজ প্রতিযোগিতা ৩য় পুরস্কার (টাকা)', s.contestPrize3) +
       numField('rechargeMinWithdraw', 'সর্বনিম্ন মোবাইল রিচার্জ (টাকা)', s.rechargeMinWithdraw) +
+      numField('referralCommission2Percent', '২য় লেভেল রেফার কমিশন (%) — সর্বোচ্চ ২০', s.referralCommission2Percent == null ? 2 : s.referralCommission2Percent) +
+      numField('luckyDrawPrize', 'লাকি ড্র পুরস্কার (টাকা)', s.luckyDrawPrize == null ? 200 : s.luckyDrawPrize) +
+      numField('mysteryDailyLimit', 'দিনে মিস্ট্রি বক্স', s.mysteryDailyLimit == null ? 1 : s.mysteryDailyLimit, '1') +
+      numField('mysteryMaxPrize', 'মিস্ট্রি বক্স সর্বোচ্চ পুরস্কার (টাকা)', s.mysteryMaxPrize == null ? 10 : s.mysteryMaxPrize) +
+      numField('mathReward', 'গণিত টাস্ক পুরস্কার (টাকা)', s.mathReward == null ? 0.5 : s.mathReward) +
+      numField('mathDailyLimit', 'দিনে গণিত টাস্ক', s.mathDailyLimit == null ? 10 : s.mathDailyLimit, '1') +
+      numField('hourlyBonus', 'ঘণ্টার বোনাস (টাকা)', s.hourlyBonus == null ? 0.5 : s.hourlyBonus) +
+      numField('hourlyDailyLimit', 'দিনে ঘণ্টার বোনাস সর্বোচ্চ', s.hourlyDailyLimit == null ? 8 : s.hourlyDailyLimit, '1') +
+      numField('memoryReward', 'মেমোরি গেম পুরস্কার (টাকা)', s.memoryReward == null ? 1 : s.memoryReward) +
+      numField('memoryDailyLimit', 'দিনে মেমোরি গেম', s.memoryDailyLimit == null ? 3 : s.memoryDailyLimit, '1') +
+      numField('campaignBonusPercent', 'ক্যাম্পেইন বাড়তি বোনাস (%) — সর্বোচ্চ ১০০', s.campaignBonusPercent == null ? 10 : s.campaignBonusPercent) +
       '</div>' +
+      '<div class="form-grid">' +
+      '<label class="field">বিশেষ ক্যাম্পেইন<select name="campaignEnabled">' +
+      '<option value="0"' + (s.campaignEnabled ? '' : ' selected') + '>বন্ধ</option>' +
+      '<option value="1"' + (s.campaignEnabled ? ' selected' : '') + '>চালু</option></select></label>' +
+      '<label class="field">ক্যাম্পেইনের নাম<input type="text" name="campaignTitle" maxlength="120" value="' +
+      esc(s.campaignTitle || '') + '" placeholder="যেমন: ঈদ স্পেশাল ক্যাম্পেইন"></label></div>' +
+      '<label class="field">ক্যাম্পেইনের লেখা <span class="hint">(হোম পেজে ব্যানারে দেখাবে)</span>' +
+      '<textarea name="campaignText" rows="2" maxlength="500" placeholder="যেমন: ঈদ উপলক্ষে সব আয়ে বাড়তি বোনাস!">' +
+      esc(s.campaignText || '') + '</textarea></label>' +
       '<label class="field">Telegram বটের ইউজারনেম <span class="hint">(বট চালু হলে বসান, যেমন: bd_income_bot; খালি রাখলে বট বাটন দেখাবে না)</span>' +
       '<input type="text" name="telegramBotUsername" value="' + esc(s.telegramBotUsername || '') + '" placeholder="bd_income_bot"></label>' +
       '<label class="field">টেলিগ্রাম চ্যানেলের লিংক (জয়েন বাধ্যতামূলক)' +
@@ -1399,6 +1761,7 @@
     else if (view === 'refer') app.innerHTML = referView();
     else if (view === 'profile') app.innerHTML = profileView();
     else if (view === 'notifications') app.innerHTML = notificationsView();
+    else if (view === 'support') app.innerHTML = supportView();
     else app.innerHTML = homeView();
     startCountdownTicker();
   }
@@ -1429,8 +1792,21 @@
   /* ---------------- countdowns ---------------- */
   function startCountdownTicker() {
     clearInterval(countdownTimer);
-    if (!Object.keys(taskRuns).length) return;
+    var hourlyEl = document.getElementById('hourlyCountdown');
+    if (!Object.keys(taskRuns).length && !hourlyEl) return;
+    var tickHourly = function () {
+      var el = document.getElementById('hourlyCountdown');
+      if (!el) return true;
+      var next = new Date(el.getAttribute('data-next')).getTime();
+      var remain = Math.ceil((next - Date.now()) / 1000);
+      if (isNaN(next) || remain <= 0) { refreshAndRender(); return false; }
+      var mm = Math.floor(remain / 60), ss = remain % 60;
+      el.textContent = mm + ':' + (ss < 10 ? '0' : '') + ss;
+      return true;
+    };
+    if (hourlyEl) tickHourly();
     countdownTimer = setInterval(function () {
+      if (!tickHourly()) { clearInterval(countdownTimer); return; }
       var anyLeft = false;
       Object.keys(taskRuns).forEach(function (taskId) {
         var run = taskRuns[taskId];
@@ -1621,6 +1997,97 @@
       apply(res);
     }
   }
+  function doMystery() {
+    if (mysteryBusy) return;
+    mysteryBusy = true; mysteryResult = null; render();
+    var apply = function (res) {
+      setTimeout(function () {
+        mysteryBusy = false;
+        mysteryResult = { prize: res.prize };
+        toast(res.prize > 0 ? 'অভিনন্দন! ' + money(res.prize) + ' ব্যালেন্সে যোগ হয়েছে।'
+          : 'এবার পুরস্কার পাননি।');
+        refreshAndRender();
+      }, 900);
+    };
+    if (SUPABASE_MODE) {
+      sbRpc('bd_mystery_box', {}).then(apply).catch(function (e) {
+        mysteryBusy = false; toast(e.message); refreshAndRender();
+      });
+    } else {
+      var res = C.mysteryBox(db, S.user.id);
+      if (!res.ok) { mysteryBusy = false; toast(res.error); render(); return; }
+      saveLocalDb(); buildLocalState(); renderTopbar();
+      apply(res);
+    }
+  }
+  function startMathUi() {
+    var apply = function (res) {
+      mathSession = { challengeId: res.challengeId, question: res.question, result: null };
+      render();
+    };
+    if (SUPABASE_MODE) {
+      sbRpc('bd_start_math', {}).then(apply).catch(function (e) { toast(e.message); });
+    } else {
+      var res = C.startMath(db, S.user.id);
+      if (!res.ok) { toast(res.error); return; }
+      saveLocalDb(); apply(res);
+    }
+  }
+  function answerMathUi(answer) {
+    if (!mathSession || !mathSession.challengeId) return;
+    var apply = function (res) {
+      mathSession = { result: res };
+      toast(res.correct ? 'সঠিক উত্তর! ' + money(res.reward) + ' যোগ হয়েছে।' : 'ভুল উত্তর।');
+      refreshAndRender();
+    };
+    if (SUPABASE_MODE) {
+      sbRpc('bd_answer_math', { p_challenge_id: mathSession.challengeId, p_answer: answer })
+        .then(apply).catch(function (e) { toast(e.message); mathSession = null; refreshAndRender(); });
+    } else {
+      var res = C.answerMath(db, S.user.id, mathSession.challengeId, answer);
+      if (!res.ok) { toast(res.error); mathSession = null; refreshAndRender(); return; }
+      saveLocalDb(); apply(res);
+    }
+  }
+  function startMemoryUi() {
+    clearTimeout(memoryTimer);
+    var apply = function (res) {
+      memorySession = { challengeId: res.challengeId, sequence: res.sequence,
+        phase: 'show', entered: '', result: null };
+      render();
+      memoryTimer = setTimeout(function () {
+        if (memorySession && memorySession.phase === 'show') {
+          memorySession.phase = 'input';
+          render();
+        }
+      }, 4000);
+    };
+    if (SUPABASE_MODE) {
+      sbRpc('bd_start_memory', {}).then(apply).catch(function (e) { toast(e.message); });
+    } else {
+      var res = C.startMemory(db, S.user.id);
+      if (!res.ok) { toast(res.error); return; }
+      saveLocalDb(); apply(res);
+    }
+  }
+  function submitMemoryUi() {
+    if (!memorySession || memorySession.phase !== 'input') return;
+    var entered = memorySession.entered;
+    var challengeId = memorySession.challengeId;
+    var apply = function (res) {
+      memorySession = { phase: 'done', result: res };
+      toast(res.correct ? 'দারুণ! ' + money(res.reward) + ' যোগ হয়েছে।' : 'মিলল না।');
+      refreshAndRender();
+    };
+    if (SUPABASE_MODE) {
+      sbRpc('bd_answer_memory', { p_challenge_id: challengeId, p_answer: entered })
+        .then(apply).catch(function (e) { toast(e.message); memorySession = null; refreshAndRender(); });
+    } else {
+      var res = C.answerMemory(db, S.user.id, challengeId, entered);
+      if (!res.ok) { toast(res.error); memorySession = null; refreshAndRender(); return; }
+      saveLocalDb(); apply(res);
+    }
+  }
   function downloadCsv(kind) {
     var rows = [], name = 'bd-income-' + kind + '-' + C.dhakaDate() + '.csv';
     function cell(v) {
@@ -1665,8 +2132,10 @@
     } else if (action === 'go-earn') {
       view = 'earn'; earnTab = el.getAttribute('data-tab'); render(); window.scrollTo(0, 0);
     } else if (action === 'earn-tab') {
-      earnTab = el.getAttribute('data-tab'); quizSession = null; spinResult = ''; scratchResult = null; render();
-    } else if (action === 'auth-tab') {
+      earnTab = el.getAttribute('data-tab'); quizSession = null; spinResult = '';
+      scratchResult = null; mysteryResult = null; mathSession = null;
+      clearTimeout(memoryTimer); memorySession = null; render();
+    } else if (action === 'theme-toggle') toggleTheme(); else if (action === 'auth-tab') {
       authTab = el.getAttribute('data-tab'); authError = ''; render();
     } else if (action === 'logout') {
       localStorage.removeItem(SESSION_KEY); localStorage.removeItem(SB_SESSION_KEY);
@@ -1691,6 +2160,57 @@
     else if (action === 'task-claim') claimTask(el.getAttribute('data-kind'), el.getAttribute('data-id'));
     else if (action === 'spin') doSpin();
     else if (action === 'scratch') doScratch();
+    else if (action === 'mystery') doMystery();
+    else if (action === 'math-start') startMathUi();
+    else if (action === 'memory-start') startMemoryUi();
+    else if (action === 'memory-pad') {
+      if (memorySession && memorySession.phase === 'input' &&
+          memorySession.entered.length < 5) {
+        memorySession.entered += el.getAttribute('data-digit');
+        if (memorySession.entered.length === 5) submitMemoryUi();
+        else render();
+      }
+    }
+    else if (action === 'memory-back') {
+      if (memorySession && memorySession.phase === 'input') {
+        memorySession.entered = memorySession.entered.slice(0, -1);
+        render();
+      }
+    }
+    else if (action === 'memory-clear') {
+      if (memorySession && memorySession.phase === 'input') {
+        memorySession.entered = '';
+        render();
+      }
+    }
+    else if (action === 'hourly-claim') {
+      simpleEarn('bd_claim_hourly', function () { return C.claimHourly(db, S.user.id); },
+        function (res) { return 'ঘণ্টার বোনাস ' + money(res.reward) + ' ব্যালেন্সে যোগ হয়েছে।'; });
+    }
+    else if (action === 'ticket-close') {
+      if (!confirm('টিকিটটি বন্ধ করবেন?')) return;
+      if (SUPABASE_MODE) {
+        sbRpc('bd_close_ticket', { p_ticket_id: el.getAttribute('data-id') })
+          .then(function () { toast('টিকিট বন্ধ হয়েছে।'); refreshAndRender(); })
+          .catch(function (e) { toast(e.message); });
+      } else {
+        var tcr = C.closeOwnTicket(db, S.user.id, el.getAttribute('data-id'));
+        if (!tcr.ok) { toast(tcr.error); return; }
+        saveLocalDb(); toast('টিকিট বন্ধ হয়েছে।'); refreshAndRender();
+      }
+    }
+    else if (action === 'admin-ticket-close') {
+      if (!confirm('টিকিটটি বন্ধ করবেন?')) return;
+      adminCall('bd_admin_close_ticket', { p_ticket_id: el.getAttribute('data-id') },
+        function () { return C.closeTicket(db, el.getAttribute('data-id')); },
+        'টিকিট বন্ধ হয়েছে।');
+    }
+    else if (action === 'lucky-draw') {
+      if (!confirm('গত সপ্তাহের লাকি ড্র করা হবে — বিজয়ীর ব্যালেন্সে পুরস্কার যাবে। নিশ্চিত?')) return;
+      adminCall('bd_admin_lucky_draw', { p_week_start: null },
+        function () { return C.drawLucky(db, null); },
+        'লাকি ড্র সম্পন্ন হয়েছে।');
+    }
     else if (action === 'checkin') {
       simpleEarn('bd_checkin', function () { return C.checkin(db, S.user.id); },
         function (res) {
@@ -1898,6 +2418,20 @@
         contestPrize1: Number(get('contestPrize1')), contestPrize2: Number(get('contestPrize2')),
         contestPrize3: Number(get('contestPrize3')),
         rechargeMinWithdraw: Number(get('rechargeMinWithdraw')),
+        referralCommission2Percent: Number(get('referralCommission2Percent')),
+        luckyDrawPrize: Number(get('luckyDrawPrize')),
+        mysteryDailyLimit: Number(get('mysteryDailyLimit')),
+        mysteryMaxPrize: Number(get('mysteryMaxPrize')),
+        mathReward: Number(get('mathReward')),
+        mathDailyLimit: Number(get('mathDailyLimit')),
+        hourlyBonus: Number(get('hourlyBonus')),
+        hourlyDailyLimit: Number(get('hourlyDailyLimit')),
+        memoryReward: Number(get('memoryReward')),
+        memoryDailyLimit: Number(get('memoryDailyLimit')),
+        campaignBonusPercent: Number(get('campaignBonusPercent')),
+        campaignEnabled: get('campaignEnabled') === '1',
+        campaignTitle: get('campaignTitle'),
+        campaignText: get('campaignText'),
         telegramBotUsername: get('telegramBotUsername'),
         telegramUrl: get('telegramUrl'), notice: get('notice'),
         supportWhatsapp: get('supportWhatsapp'), supportTelegram: get('supportTelegram')
@@ -2039,6 +2573,31 @@
         if (!pfr.ok) { toast(pfr.error); return; }
         saveLocalDb(); editingProofId = null; toast('টাস্ক সেভ হয়েছে।'); refreshAndRender();
       }
+    } else if (kind === 'ticket-create') {
+      var ticketInput = { subject: get('subject'), message: get('message') };
+      if (SUPABASE_MODE) {
+        sbRpc('bd_create_ticket', { p_subject: ticketInput.subject, p_message: ticketInput.message })
+          .then(function () { done(); toast('টিকিট পাঠানো হয়েছে। উত্তর এলে নোটিফিকেশন পাবেন।'); refreshAndRender(); })
+          .catch(function (e) { done(); toast(e.message); });
+      } else {
+        var tkr = C.createTicket(db, S.user.id, ticketInput); done();
+        if (!tkr.ok) { toast(tkr.error); return; }
+        saveLocalDb(); toast('টিকিট পাঠানো হয়েছে। উত্তর এলে নোটিফিকেশন পাবেন।'); refreshAndRender();
+      }
+    } else if (kind === 'ticket-reply') {
+      var replyId = get('id'), replyText = get('reply');
+      if (SUPABASE_MODE) {
+        sbRpc('bd_admin_reply_ticket', { p_ticket_id: replyId, p_reply: replyText })
+          .then(function () { done(); toast('উত্তর পাঠানো হয়েছে।'); refreshAndRender(); })
+          .catch(function (e) { done(); toast(e.message); });
+      } else {
+        var rpr = C.replyTicket(db, replyId, replyText); done();
+        if (!rpr.ok) { toast(rpr.error); return; }
+        saveLocalDb(); toast('উত্তর পাঠানো হয়েছে।'); refreshAndRender();
+      }
+    } else if (kind === 'math-answer') {
+      done();
+      answerMathUi(Number(get('answer')));
     } else if (kind === 'broadcast') {
       var bTitle = get('title'), bBody = get('body');
       if (SUPABASE_MODE) {
@@ -2080,6 +2639,7 @@
   }
 
   /* ---------------- init ---------------- */
+  initTheme();
   window.addEventListener('hashchange', function () { refreshAndRender(); });
   if (!SUPABASE_MODE) db = loadLocalDb();
   if (new URLSearchParams(location.search).get('ref')) authTab = 'register';

@@ -12,6 +12,22 @@
 <link rel="preconnect" href="https://fonts.googleapis.com">
 <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
 <link href="https://fonts.googleapis.com/css2?family=Hind+Siliguri:wght@400;500;600;700&display=swap" rel="stylesheet">
+<script>
+/* Set the theme before first paint so dark mode never flashes light. */
+(function () {
+  var theme = null;
+  try { theme = localStorage.getItem('bd_income_theme_v1'); } catch (e) {}
+  if (theme !== 'dark' && theme !== 'light') {
+    theme = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches
+      ? 'dark' : 'light';
+  }
+  document.documentElement.setAttribute('data-theme', theme);
+  if (theme === 'dark') {
+    var meta = document.querySelector('meta[name="theme-color"]');
+    if (meta) meta.setAttribute('content', '#121714');
+  }
+})();
+</script>
 <link rel="stylesheet" href="styles.css">
 </head>
 <body>
