@@ -916,7 +916,7 @@
             '<b>' + money(w.amount) + '</b></div>';
         }).join('')
       : '';
-    return '<div class="card"><div class="row"><span class="ic gold-bg">' + ICONS.trophy + '</span>' +
+    return '<div class="card" style="position:relative;padding-right:44px"><img class="card-logo-badge" src="logo-192.png" alt=""><div class="row"><span class="ic gold-bg">' + ICONS.trophy + '</span>' +
       '<div class="grow"><h3 style="margin:0">Weekly quiz contest</h3>' +
       '<div class="small muted">Mon–Sun (Dhaka time) • Correct answer = 1 point • ' +
       '1st ' + money(prizes[0]) + ', 2nd ' + money(prizes[1]) + ', 3rd ' + money(prizes[2]) + '</div></div></div>' +
@@ -983,14 +983,14 @@
       '<div class="grow"><h3 style="margin:0">Promo code</h3>' +
       '<div class="small muted">Enter a code to claim your bonus</div></div></div>' +
       '<form data-form="promo" class="copy-row mt">' +
-      '<input type="text" name="code" required placeholder="e.g. WELCOME50" style="text-transform:uppercase">' +
+      '<input type="text" name="code" required placeholder="Enter promo code" autocomplete="off">' +
       '<button class="btn" type="submit">Claim bonus</button></form></div>';
   }
   function supportCard() {
     var s = S.settings;
     var wa = String(s.supportWhatsapp || '').trim();
     var waHref = /^https?:\/\//.test(wa) ? wa : 'https://wa.me/' + wa.replace(/[^0-9]/g, '');
-    return '<div class="card" style="position:relative;padding-right:44px"><img class="card-logo-badge" src="logo-192.png" alt=""><div class="row"><span class="ic">' + ICONS.support + '</span>' +
+    return '<div class="card support-card"><img class="card-logo-badge" src="logo-192.png" alt=""><div class="row support-head"><span class="ic">' + ICONS.support + '</span>' +
       '<div class="grow"><h3 style="margin:0">Support</h3>' +
       '<div class="small muted">Tell us if you have a problem — the admin will reply.</div></div>' +
       '<div class="row support-actions">' +
@@ -1080,13 +1080,13 @@
         '<div class="row"><span class="ic gold-bg">' + ICONS.crown + '</span>' +
         '<h3 style="margin:0" class="grow">' + d.name + '</h3>' +
         (isCurrent ? '<span class="badge green">Active</span>' : '') + '</div>' +
-        '<div class="plan-price">' + money(price) + '<span class="small muted"> / ' + days + ' days</span></div>' +
+        '<div class="plan-price">' + money(price) + '<span class="plan-price-suffix">/' + days + ' days</span></div>' +
         '<p class="small muted" style="margin:4px 0 12px">Extra <b>' + bonus + '% bonus</b> on every earning<br>' +
         '<b>' + quizDailyLimitForPlan(d.id) + ' quizzes</b> a day • daily task limits <b>x' +
         ({ plus: '1.5', pro: '2', premium: '2.5', ultra: '3' }[d.id] || '1') + '</b></p>' +
         '<button class="btn ' + (selectedPlan === d.id ? 'plain' : 'gold') + ' block" data-action="plan-select" data-plan="' + d.id + '"' +
         (pending ? ' disabled' : '') + '>' +
-        (isCurrent ? 'Extend' : 'Get the ' + d.name + ' plan') + '</button></div>';
+        (isCurrent ? 'Extend ' + d.name : 'Get ' + d.name) + '</button></div>';
     }).join('') + '</div>';
     if (pending) {
       html += '<div class="card"><p class="muted" style="margin:0">Your order is being verified. ' +
@@ -1204,7 +1204,7 @@
       earnTile('typing', ICONS.typing, true, 'Typing task', 'Type the sentence to earn ' + money(s.typingReward == null ? 1 : s.typingReward), typingLeft + ' left today') +
       earnTile('search', ICONS.search, false, 'Search task', 'Search on Google to earn', (S.searchTasks || []).length ? (S.searchTasks || []).length + ' searches available' : 'Coming soon') +
       earnTile('puzzle', ICONS.puzzle, true, 'Daily puzzle', 'Solve today\'s riddle to win ' + money(s.puzzleReward == null ? 5 : s.puzzleReward), S.puzzle ? (S.puzzle.solved ? 'Solved today' : S.puzzle.attemptsLeft + ' attempts left') : '') +
-      earnTile('poll', ICONS.poll, false, 'Poll / Vote', 'Vote in polls to earn', pollOpen ? pollOpen + ' polls open' : ((S.polls || []).length ? 'No open polls' : 'Coming soon')) +
+      earnTile('poll', ICONS.poll, false, 'Poll', 'Vote in polls to earn', pollOpen ? pollOpen + ' polls open' : 'No polls yet') +
       '</div>';
     html += luckyDrawCard() + contestCard() + refContestCard() + leaderboardCard() + promoCard() + apkDownloadCard() + supportCard();
     html += '<div class="card mt"><div class="row"><div class="grow">' +
@@ -1238,14 +1238,14 @@
     ['word', 'Word Game', 'word'], ['truefalse', 'True / False', 'truefalse'],
     ['picture', 'Picture Quiz', 'picture'], ['typing', 'Typing', 'typing'],
     ['search', 'Search Task', 'search'], ['puzzle', 'Daily Puzzle', 'puzzle'],
-    ['poll', 'Poll / Vote', 'poll']
+    ['poll', 'Poll', 'poll']
   ];
   function earnCategoryBar() {
     var current = EARN_CATEGORIES.filter(function (t) { return t[0] === earnTab; })[0] ||
       EARN_CATEGORIES[0];
     var menu = '';
     if (earnMenuOpen) {
-      menu = '<div class="earn-menu" role="menu" aria-label="All task categories">' +
+      menu = '<div class="earn-menu-wrap"><div class="earn-menu" role="menu" aria-label="All task categories">' +
         EARN_CATEGORIES.map(function (t) {
           return '<button class="earn-menu-item' + (earnTab === t[0] ? ' active' : '') +
             '" role="menuitem" data-action="earn-tab" data-tab="' + t[0] + '">' +
@@ -1254,7 +1254,7 @@
             '<img class="earn-menu-logo" src="logo-192.png" alt="">' +
             (earnTab === t[0] ? '<span class="earn-menu-check">' + ICONS.check + '</span>' : '') +
             '</button>';
-        }).join('') + '</div>';
+        }).join('') + '</div><div class="earn-menu-cue" aria-hidden="true">Scroll for more \u2193</div></div>';
     }
     return '<div class="earn-bar-wrap"><div class="earn-bar">' +
       '<span class="ic">' + ICONS[current[2]] + '</span>' +
@@ -1619,7 +1619,7 @@
       return colors[i] + ' ' + (i * 45) + 'deg ' + ((i + 1) * 45) + 'deg';
     }).join(', ') + ')';
     var labels = C.SPIN_SEGMENTS.map(function (seg, i) {
-      var angle = i * 45;
+      var angle = C.spinLabelAngle(i); // label 0 at top, matching segment 0
       return '<span class="wheel-label" style="transform:rotate(' + angle + 'deg) translate(var(--wheel-label-r,64px),-50%) rotate(90deg)">' +
         '৳' + seg.prize + '</span>';
     }).join('');
@@ -2187,7 +2187,7 @@
     var left = Math.max(0, limit - claimsToday('poll').length);
     var head = '<div class="card task-card-head" style="padding-right:44px">' +
       '<img class="task-logo-badge" src="logo-192.png" alt="">' +
-      '<h2>Poll / Vote</h2>' +
+      '<h2>Poll</h2>' +
       '<p class="muted" style="margin:0">Vote in a poll to earn the reward. ' +
       'One vote per poll. You can vote in <b>' + left +
       ' more poll' + (left === 1 ? '' : 's') + '</b> today.</p></div>';
@@ -3473,11 +3473,16 @@
     render();
     startQuizClock();
   }
+  function stopQuizClock() { clearInterval(quizTimer); quizTimer = null; }
   function startQuizClock() {
     clearInterval(quizTimer);
     if (!quizSession || quizSession.picked !== null || quizSession.index >= quizSession.queue.length) return;
     var remain = 30;
+    var session = quizSession;
     quizTimer = setInterval(function () {
+      if (quizSession !== session || view !== 'earn' || earnTab !== 'quiz') {
+        stopQuizClock(); return;
+      }
       remain--;
       var el = document.getElementById('quizClock');
       if (el) el.textContent = remain + ' seconds';
@@ -3528,12 +3533,8 @@
     if (spinBusy) return;
     spinBusy = true; spinResult = ''; render();
     var apply = function (res) {
-      var center = res.segmentIndex * 45;
       var jitter = Math.floor(Math.random() * 25) - 12;
-      var targetMod = ((360 - center + jitter) % 360 + 360) % 360;
-      var currentMod = ((spinRotation % 360) + 360) % 360;
-      var delta = (targetMod - currentMod + 360) % 360;
-      spinRotation += 360 * 6 + delta;
+      spinRotation = C.spinFinalRotation(spinRotation, res.segmentIndex, jitter);
       var wheel = document.getElementById('wheel');
       if (wheel) wheel.style.transform = 'rotate(' + spinRotation + 'deg)';
       setTimeout(function () {
@@ -3843,13 +3844,14 @@
       ev.preventDefault();
       if (location.hash.indexOf('#admin') === 0) { history.pushState(null, '', location.pathname + location.search); }
       view = el.getAttribute('data-view') || 'home';
-      quizSession = null; render(); window.scrollTo(0, 0);
+      stopQuizClock(); quizSession = null; render(); window.scrollTo(0, 0);
     } else if (action === 'go-earn') {
       view = 'earn'; earnTab = el.getAttribute('data-tab'); earnMenuOpen = false;
+      stopQuizClock(); quizSession = null;
       render(); window.scrollTo(0, 0);
     } else if (action === 'earn-tab') {
       earnTab = el.getAttribute('data-tab'); earnMenuOpen = false;
-      quizSession = null; spinResult = '';
+      stopQuizClock(); quizSession = null; spinResult = '';
       scratchResult = null; mysteryResult = null; mathSession = null;
       clearTimeout(memoryTimer); memorySession = null; render();
     } else if (action === 'theme-toggle') toggleTheme(); else if (action === 'auth-tab') {
@@ -3858,7 +3860,7 @@
       refLandingDismissed = true; authTab = 'register'; render(); window.scrollTo(0, 0);
     } else if (action === 'logout') {
       localStorage.removeItem(SESSION_KEY); localStorage.removeItem(SB_SESSION_KEY);
-      view = 'home'; quizSession = null; taskRuns = {};
+      view = 'home'; stopQuizClock(); quizSession = null; taskRuns = {};
       refreshAndRender();
     } else if (action === 'telegram-confirm') {
       if (SUPABASE_MODE) {
@@ -3874,7 +3876,7 @@
     else if (action === 'quiz-next') {
       quizSession.index++; quizSession.picked = null; quizSession.correctOption = null;
       render(); startQuizClock();
-    } else if (action === 'quiz-close') { quizSession = null; render(); }
+    } else if (action === 'quiz-close') { stopQuizClock(); quizSession = null; render(); }
     else if (action === 'task-start') startTask(el.getAttribute('data-kind'), el.getAttribute('data-id'));
     else if (action === 'task-claim') claimTask(el.getAttribute('data-kind'), el.getAttribute('data-id'));
     else if (action === 'spin') doSpin();
@@ -4661,6 +4663,14 @@
     } else done();
   });
 
+  document.addEventListener('scroll', function (ev) {
+    var t = ev.target;
+    if (t && t.classList && t.classList.contains('earn-menu')) {
+      var wrap = t.parentElement;
+      if (wrap) wrap.classList.toggle('earn-menu-scrolled-end',
+        t.scrollTop + t.clientHeight >= t.scrollHeight - 8);
+    }
+  }, true);
   document.addEventListener('keydown', function (ev) {
     if (ev.key === 'Escape' && earnMenuOpen) { earnMenuOpen = false; render(); }
   });

@@ -729,3 +729,31 @@ html[data-theme="dark"] .ticker-bar{
 .ref-landing-code{font-size:clamp(24px,8vw,32px); margin:8px 0}
 .ref-download{min-height:56px; font-size:17px; justify-content:center}
 .ref-field input{border:2px solid var(--gold-border); font-weight:700; letter-spacing:1px}
+
+/* ---------- v13: live QA fixes ---------- */
+/* hidden must win over label.field{display:block} (wallet Operator) */
+[hidden]{display:none !important}
+/* Plans: equal-height cards, price never wraps, consistent buttons */
+.plan-grid{align-items:stretch}
+.plan-card{display:flex; flex-direction:column; height:100%}
+.plan-price{white-space:nowrap; line-height:1.15}
+.plan-price-suffix{font-size:14px; font-weight:600; color:var(--muted); white-space:nowrap; margin-left:2px}
+.plan-card p{flex:1 1 auto}
+.plan-card .btn.block{margin-top:auto; white-space:nowrap; min-height:52px; padding-left:8px; padding-right:8px}
+/* Earn menu: taller + scroll cue */
+.earn-menu-wrap{position:absolute; top:calc(100% + 8px); left:0; right:0; z-index:31}
+.earn-menu{position:static; max-height:min(72vh,620px); padding-bottom:34px}
+.earn-menu-cue{
+  position:absolute; left:0; right:0; bottom:0; height:38px; pointer-events:none;
+  display:flex; align-items:flex-end; justify-content:center; padding-bottom:7px;
+  font-size:12.5px; font-weight:700; color:var(--green-ink);
+  background:linear-gradient(to bottom, transparent, var(--card) 72%);
+  border-radius:0 0 var(--radius) var(--radius);
+}
+.earn-menu-scrolled-end .earn-menu-cue{display:none}
+/* Support card: badge inside, actions below head, no overlap */
+.support-card{position:relative}
+.support-card .card-logo-badge{top:12px; right:12px}
+.support-head{padding-right:38px}
+.support-actions{flex-wrap:wrap; margin-top:10px}
+@media(max-width:430px){.support-actions .btn{flex:1 1 auto; justify-content:center; white-space:nowrap}}

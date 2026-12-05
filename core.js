@@ -15,6 +15,22 @@
     { prize: 3, weight: 10 }, { prize: 1, weight: 18 }, { prize: 5, weight: 5 },
     { prize: 2, weight: 10 }, { prize: 10, weight: 3 }
   ];
+  // Wheel geometry (single source of truth, unit-tested):
+  // conic-gradient(from -22.5deg) puts segment i's centre at i*45deg
+  // clockwise from the top pointer. Labels are placed with
+  // rotate(labelAngle) translate(r) where 0deg points east, so the
+  // label angle is centre-90. Final rotation brings the awarded
+  // segment centre to the pointer (0deg), plus small jitter that
+  // stays inside the 45deg segment.
+  function spinSegmentCenterAngle(i) { return i * 45; }
+  function spinLabelAngle(i) { return i * 45 - 90; }
+  function spinFinalRotation(currentRotation, segmentIndex, jitter) {
+    var j = Math.max(-12, Math.min(12, Number(jitter) || 0));
+    var targetMod = ((360 - spinSegmentCenterAngle(segmentIndex) + j) % 360 + 360) % 360;
+    var currentMod = ((currentRotation % 360) + 360) % 360;
+    var delta = (targetMod - currentMod + 360) % 360;
+    return currentRotation + 360 * 6 + delta;
+  }
 
 
   // Quiz seed: Bangla general knowledge, 20 easy / 20 medium / 20 hard.
@@ -3329,7 +3345,8 @@
 
   return {
     ADMIN_DEFAULT_HASH: ADMIN_DEFAULT_HASH, TELEGRAM_DEFAULT: TELEGRAM_DEFAULT,
-    SPIN_SEGMENTS: SPIN_SEGMENTS, SCRATCH_PRIZES: SCRATCH_PRIZES,
+    SPIN_SEGMENTS: SPIN_SEGMENTS, spinSegmentCenterAngle: spinSegmentCenterAngle,
+    spinLabelAngle: spinLabelAngle, spinFinalRotation: spinFinalRotation, SCRATCH_PRIZES: SCRATCH_PRIZES,
     MYSTERY_PRIZES: MYSTERY_PRIZES,
     LEVEL_THRESHOLDS: LEVEL_THRESHOLDS,
     createDb: createDb, migrateDb: migrateDb, defaultSettings: defaultSettings, dhakaDate: dhakaDate,
