@@ -1,1 +1,25 @@
-{"background_color":"#F7F5EF","description":"কুইজ, অ্যাড, টাস্ক আর রেফার করে আয় করুন","display":"standalone","icons":[{"purpose":"any","sizes":"192x192","src":"logo-192.png","type":"image/png"},{"purpose":"any","sizes":"512x512","src":"logo-512.png","type":"image/png"}],"lang":"bn","name":"BD INCOME","scope":".","short_name":"BD INCOME","start_url":".","theme_color":"#006A4E"}
+{
+  "background_color": "#F7F5EF",
+  "description": "Play quiz, watch ads, complete tasks and earn by referring friends",
+  "display": "standalone",
+  "icons": [
+    {
+      "purpose": "any",
+      "sizes": "192x192",
+      "src": "logo-192.png",
+      "type": "image/png"
+    },
+    {
+      "purpose": "any",
+      "sizes": "512x512",
+      "src": "logo-512.png",
+      "type": "image/png"
+    }
+  ],
+  "lang": "en",
+  "name": "BD INCOME",
+  "scope": ".",
+  "short_name": "BD INCOME",
+  "start_url": ".",
+  "theme_color": "#006A4E"
+}
