@@ -693,3 +693,39 @@ html[data-theme="dark"] .ticker-bar{
 @media(max-width:320px){
   .earn-menu{grid-template-columns:1fr}
 }
+
+/* ---------- v12: profile rows, Telegram card, referral landing ---------- */
+/* List rows must never squeeze the text block into a one-letter
+   column (profile DOB bug): text gets a real basis, controls wrap
+   below it on narrow phones instead of crushing it. */
+.list-row{flex-wrap:wrap}
+.list-row>.grow{flex:1 1 170px; min-width:min(170px,100%)}
+.list-row .title,.list-row .small{overflow-wrap:break-word; word-break:normal}
+.list-row>.btn,.list-row>.badge,.list-row>b{flex:0 0 auto}
+.dob-row{flex-direction:column; align-items:stretch; gap:10px}
+.dob-row>.grow{flex:0 0 auto; width:100%}
+.dob-form{width:100%}
+.dob-form input[type="date"]{flex:1 1 auto; min-width:0}
+.dob-form .btn{flex:0 0 auto; white-space:nowrap}
+@media(max-width:430px){
+  .list-row>.btn{margin-left:auto}
+}
+/* Prominent Telegram card on Home */
+.telegram-card{
+  position:relative; padding-right:44px;
+  background:var(--green); border-color:var(--green); color:#fff;
+}
+.telegram-card .small{color:#d7efe4}
+.telegram-card .ic.telegram-ic{background:rgba(255,255,255,.16)}
+.telegram-card .ic.telegram-ic svg{stroke:#fff}
+.telegram-handle{font-weight:800; font-size:17px; letter-spacing:.2px; overflow-wrap:anywhere}
+.telegram-card .telegram-handle{color:#ffd76a}
+.telegram-join{flex:0 0 auto; white-space:nowrap}
+@media(max-width:520px){
+  .telegram-card .row{flex-wrap:wrap}
+  .telegram-join{width:100%; justify-content:center; min-height:50px; font-size:16px}
+}
+/* Referral landing (Android, ?ref=CODE) */
+.ref-landing-code{font-size:clamp(24px,8vw,32px); margin:8px 0}
+.ref-download{min-height:56px; font-size:17px; justify-content:center}
+.ref-field input{border:2px solid var(--gold-border); font-weight:700; letter-spacing:1px}

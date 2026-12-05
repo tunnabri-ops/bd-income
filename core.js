@@ -6,7 +6,7 @@
   'use strict';
 
   var ADMIN_DEFAULT_HASH = '1151949572dedf6dcecae83642ec5c14c4adffe95ffa08e7ecbe313bd67d1867'; // sha256("BdIncome@2026")
-  var TELEGRAM_DEFAULT = 'https://t.me/onlineincomefreetipsallonlineincomefreetipsall';
+  var TELEGRAM_DEFAULT = 'https://t.me/onlineincomefreetipsall';
 
   // Spin wheel: every segment pays — minimum prize 1 TK, top prize 10 TK.
   // Weights total 100 (1 TK: 58%, 2 TK: 24%, 3 TK: 10%, 5 TK: 5%, 10 TK: 3%).
@@ -561,6 +561,12 @@
     Object.keys(defaults).forEach(function (k) {
       if (db.settings[k] === undefined) db.settings[k] = defaults[k];
     });
+    // v12: the channel username was once doubled by mistake; repair
+    // that exact old value (admin-customised links are untouched).
+    if (db.settings.telegramUrl ===
+        'https://t.me/onlineincomefreetipsallonlineincomefreetipsall') {
+      db.settings.telegramUrl = TELEGRAM_DEFAULT;
+    }
     db.settings.tickerEnabled = db.settings.tickerEnabled === true ||
       db.settings.tickerEnabled === 1 || db.settings.tickerEnabled === '1' ||
       db.settings.tickerEnabled === 'true';

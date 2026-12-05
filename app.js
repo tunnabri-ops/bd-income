@@ -158,6 +158,8 @@
   var challengeSessions = {}; // kind -> {challengeId, payload..., result}
   var puzzleResult = null;
   var editingPollId = null;
+  var refLandingDismissed = false; // referral landing -> continue on website
+  var refAutoDownloadTried = false;
 
   function loadLocalDb() {
     try {
@@ -537,10 +539,66 @@
   function telegramLink() {
     // Admin support link wins; otherwise the main channel link, so the
     // Telegram button is always visible beyond the join gate.
-    return String(S.settings.supportTelegram || '').trim() ||
-      String(S.settings.telegramUrl || '').trim();
+    return String((S && S.settings && S.settings.supportTelegram) || '').trim() ||
+      String((S && S.settings && S.settings.telegramUrl) || '').trim() ||
+      'https://t.me/onlineincomefreetipsall';
+  }
+  function telegramHandle() {
+    var m = telegramLink().match(/t\.me\/([A-Za-z0-9_]+)/);
+    return m ? '@' + m[1] : '@onlineincomefreetipsall';
   }
   function isInApk() { return location.protocol === 'file:'; }
+  function isAndroidBrowser() {
+    return /Android/i.test(navigator.userAgent || '') && !isInApk();
+  }
+  function cleanRefCode(v) {
+    return String(v || '').replace(/[^A-Za-z0-9]/g, '').toUpperCase().slice(0, 20);
+  }
+  function storedRefCode() {
+    var fromUrl = cleanRefCode(new URLSearchParams(location.search).get('ref'));
+    if (fromUrl) {
+      try { localStorage.setItem('bd_income_ref', fromUrl); } catch (e) { /* ignore */ }
+      return fromUrl;
+    }
+    try { return cleanRefCode(localStorage.getItem('bd_income_ref')); }
+    catch (e) { return ''; }
+  }
+  function showRefLanding() {
+    return !refLandingDismissed && !(S && S.user) && isAndroidBrowser() &&
+      !!cleanRefCode(new URLSearchParams(location.search).get('ref'));
+  }
+  function maybeAutoDownloadApk() {
+    // Referral link opened on Android: try to start the APK download
+    // once. Browsers may block automatic downloads, so the landing
+    // page always keeps a big manual Download button as well.
+    if (refAutoDownloadTried || !showRefLanding()) return;
+    var code = storedRefCode();
+    try {
+      if (sessionStorage.getItem('bd_apk_auto_' + code)) return;
+      sessionStorage.setItem('bd_apk_auto_' + code, '1');
+    } catch (e) { /* ignore */ }
+    refAutoDownloadTried = true;
+    setTimeout(function () {
+      var a = document.createElement('a');
+      a.href = 'BD-INCOME.apk';
+      a.setAttribute('download', 'BD-INCOME.apk');
+      a.style.display = 'none';
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(function () { a.remove(); }, 1000);
+    }, 900);
+  }
+  function telegramCard() {
+    var tg = telegramLink();
+    if (!tg) return '';
+    return '<div class="card telegram-card"><img class="card-logo-badge" src="logo-192.png" alt="">' +
+      '<div class="row"><span class="ic telegram-ic">' + ICONS.telegram + '</span>' +
+      '<div class="grow"><h3 style="margin:0">Join our Telegram channel</h3>' +
+      '<div class="telegram-handle">' + esc(telegramHandle()) + '</div>' +
+      '<div class="small">New tasks, updates and payment news — join now so you never miss an earning chance.</div></div>' +
+      '<a class="btn gold telegram-join" href="' + esc(tg) + '" target="_blank" rel="noopener">' +
+      ICONS.telegram + ' Join Telegram</a></div></div>';
+  }
 
   /* ---------------- Web Push notifications (v8) ----------------
      Works for PWA-installed / site users on Android Chrome after
@@ -720,8 +778,26 @@
   }
 
   /* ---------------- auth view ---------------- */
+  function refLandingView(code) {
+    return '<div class="auth-wrap"><div class="card center ref-landing">' +
+      '<img class="auth-logo" src="logo-512.png" alt="BD INCOME logo">' +
+      '<h1 class="auth-title">BD <b>INCOME</b></h1>' +
+      '<p class="auth-sub">Your friend invited you to earn with BD INCOME.</p>' +
+      '<p class="small muted" style="margin:0">Your referral code</p>' +
+      '<div class="refer-code ref-landing-code">' + esc(code) + '</div>' +
+      '<p><button class="btn plain small-btn" data-action="copy" data-text="' + esc(code) + '">' +
+      ICONS.copy + ' Copy code</button></p>' +
+      '<p class="small muted">The app download should start automatically. ' +
+      'If it does not, tap the button below. After installing, create your account ' +
+      'and paste this code in the Referral code box.</p>' +
+      '<p><a class="btn gold block ref-download" href="BD-INCOME.apk" download>' +
+      ICONS.download + ' Download BD INCOME App</a></p>' +
+      '<button class="btn block" data-action="ref-continue">Continue on website</button>' +
+      '</div></div>';
+  }
   function authView() {
-    var ref = new URLSearchParams(location.search).get('ref') || '';
+    var ref = storedRefCode();
+    if (showRefLanding()) return refLandingView(ref);
     var html = '<div class="auth-wrap">' +
       '<img class="auth-logo" src="logo-512.png" alt="BD INCOME logo">' +
       '<h1 class="auth-title">BD <b>INCOME</b></h1>' +
@@ -744,8 +820,10 @@
         '<label class="field">Mobile number<input type="tel" name="phone" required autocomplete="tel" placeholder="01XXXXXXXXX" maxlength="11"></label>' +
         '<label class="field">Email<input type="email" name="email" required autocomplete="email" placeholder="you@example.com"></label>' +
         '<label class="field">Password <span class="hint">(at least 6 characters)</span><input type="password" name="password" required minlength="6" autocomplete="new-password" placeholder="••••••••"></label>' +
-        '<label class="field">Referral code <span class="hint">(enter if you have one, otherwise leave blank)</span>' +
-          '<input type="text" name="referralCode" value="' + esc(ref) + '" placeholder="e.g. RAHI7K2" style="text-transform:uppercase"></label>' +
+        '<label class="field ref-field">Referral code <span class="hint">' +
+          (isInApk() ? '(paste the code from your friend\'s link)' : '(enter if you have one, otherwise leave blank)') +
+          '</span><input type="text" name="referralCode" value="' + esc(ref) +
+          '" placeholder="Paste referral code here" autocomplete="off" style="text-transform:uppercase"></label>' +
         '<button class="btn block" type="submit">Create account</button></form>';
     }
     html += '</div><p class="small muted center">Joining the Telegram channel after registration is mandatory.</p>' +
@@ -759,6 +837,7 @@
       '<h2>Join on Telegram</h2>' +
       '<p class="muted">Before you start earning, joining our Telegram channel is mandatory. ' +
       'All updates, new tasks and payment news are posted there.</p>' +
+      '<p class="telegram-handle center">' + esc(telegramHandle()) + '</p>' +
       '<p><a class="btn gold block" href="' + esc(S.settings.telegramUrl) + '" target="_blank" rel="noopener">' +
         ICONS.telegram + ' Join the Telegram channel</a></p>' +
       (S.settings.telegramBotUsername && S.user.telegramVerifyCode
@@ -910,15 +989,11 @@
   function supportCard() {
     var s = S.settings;
     var wa = String(s.supportWhatsapp || '').trim();
-    var tg = telegramLink();
-    if (!wa && !tg) return '';
     var waHref = /^https?:\/\//.test(wa) ? wa : 'https://wa.me/' + wa.replace(/[^0-9]/g, '');
-    return '<div class="card" style="position:relative;padding-right:44px"><img class="card-logo-badge" src="logo-192.png" alt=""><div class="row"><span class="ic">' + ICONS.telegram + '</span>' +
-      '<div class="grow"><h3 style="margin:0">Telegram channel and support</h3>' +
-      '<div class="small muted">Stay in the channel for new tasks, updates and payment news. Tell us if you have a problem.</div></div>' +
+    return '<div class="card" style="position:relative;padding-right:44px"><img class="card-logo-badge" src="logo-192.png" alt=""><div class="row"><span class="ic">' + ICONS.support + '</span>' +
+      '<div class="grow"><h3 style="margin:0">Support</h3>' +
+      '<div class="small muted">Tell us if you have a problem — the admin will reply.</div></div>' +
       '<div class="row support-actions">' +
-      (tg ? '<a class="btn gold small-btn" href="' + esc(tg) + '" target="_blank" rel="noopener">' +
-        ICONS.telegram + ' Join on Telegram</a>' : '') +
       (wa ? '<a class="btn plain small-btn" href="' + esc(waHref) + '" target="_blank" rel="noopener">WhatsApp</a>' : '') +
       '<button class="btn plain small-btn" data-action="go" data-view="support">' +
       ICONS.support + ' Support ticket</button>' +
@@ -1093,6 +1168,7 @@
         '<div><div class="n">' + money(u.totalWithdrawn) + '</div><div class="t">Total withdrawn</div></div>' +
         '<div><div class="n">' + S.referrals.length + ' people</div><div class="t">Referred</div></div>' +
       '</div></div>';
+    html += telegramCard();
     html += welcomeCard();
     html += birthdayCard();
     html += capLine();
@@ -2372,14 +2448,14 @@
       '<div class="list-row"><div class="grow"><div class="title">Telegram join</div></div>' +
         (u.telegramJoined ? '<span class="badge green">Joined</span>' : '<span class="badge red">Not joined</span>') + '</div>' +
       (pushPublicKey() ? pushProfileRow() : '') +
-      '<div class="list-row"><div class="grow"><div class="title">Date of birth</div>' +
+      '<div class="list-row dob-row"><div class="grow"><div class="title">Date of birth</div>' +
         '<div class="small muted">' + (S.birthday && S.birthday.dateOfBirth
           ? 'Set — birthday bonus ' + money(S.birthday.bonus) + ' every year'
           : 'Set it once and get a ' + money(S.settings.birthdayBonus == null ? 10 : S.settings.birthdayBonus) + ' bonus on your birthday') +
         '</div></div>' +
         (S.birthday && S.birthday.dateOfBirth
           ? '<span class="badge green">' + esc(S.birthday.dateOfBirth) + '</span>'
-          : '<form data-form="dob" class="copy-row"><input type="date" name="dob" required aria-label="Date of birth">' +
+          : '<form data-form="dob" class="copy-row dob-form"><input type="date" name="dob" required aria-label="Date of birth">' +
             '<button class="btn gold small-btn" type="submit">Save</button></form>') +
         '</div>' +
       '<div class="list-row"><div class="grow"><div class="title">Dark mode</div>' +
@@ -2391,7 +2467,7 @@
         '<button class="btn plain small-btn" data-action="go" data-view="support">' +
         ICONS.support + ' Open ticket</button></div>' +
       '<div class="list-row"><div class="grow"><div class="title">Telegram channel</div>' +
-        '<div class="small muted">Join the channel for updates and payment news</div></div>' +
+        '<div class="small muted">' + esc(telegramHandle()) + ' — join for updates and payment news</div></div>' +
         '<a class="btn gold small-btn" href="' + esc(telegramLink()) + '" target="_blank" rel="noopener">' +
         ICONS.telegram + ' Join</a></div>' +
       '</div>' + apkDownloadCard() + supportCard() +
@@ -3778,6 +3854,8 @@
       clearTimeout(memoryTimer); memorySession = null; render();
     } else if (action === 'theme-toggle') toggleTheme(); else if (action === 'auth-tab') {
       authTab = el.getAttribute('data-tab'); authError = ''; render();
+    } else if (action === 'ref-continue') {
+      refLandingDismissed = true; authTab = 'register'; render(); window.scrollTo(0, 0);
     } else if (action === 'logout') {
       localStorage.removeItem(SESSION_KEY); localStorage.removeItem(SB_SESSION_KEY);
       view = 'home'; quizSession = null; taskRuns = {};
@@ -4616,8 +4694,8 @@
   initTheme();
   window.addEventListener('hashchange', function () { refreshAndRender(); });
   if (!SUPABASE_MODE) db = loadLocalDb();
-  if (new URLSearchParams(location.search).get('ref')) authTab = 'register';
-  refresh().then(render).catch(function (err) {
+  if (storedRefCode()) authTab = 'register';
+  refresh().then(function () { render(); maybeAutoDownloadApk(); }).catch(function (err) {
     S = emptyState();
     authError = 'Could not connect to the database: ' + err.message;
     render();
