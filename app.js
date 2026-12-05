@@ -93,6 +93,7 @@
     clock: icon('<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3.5 2"/>'),
     math: icon('<rect x="5" y="2.5" width="14" height="19" rx="2"/><path d="M8.5 6.5h7M8.5 11h.01M12 11h.01M15.5 11h.01M8.5 14.5h.01M12 14.5h.01M15.5 14.5h.01M8.5 18h.01M12 18h.01M15.5 18h.01"/>'),
     memory: icon('<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>'),
+    crown: icon('<path d="m3 18 1.5-9L9 13l3-7 3 7 4.5-4L21 18z"/><path d="M4 21h16"/>'),
     megaphone: icon('<path d="m3 11 14-5v12L3 13z"/><path d="M7 13v5a2 2 0 0 0 4 0v-3.5M20.5 9.5a4 4 0 0 1 0 5"/>')
   };
   var LEDGER_LABELS = {
@@ -103,7 +104,7 @@
     commission: 'রেফার কমিশন', commission2: '২য় লেভেল কমিশন',
     contest: 'কুইজ প্রতিযোগিতা', luckydraw: 'লাকি ড্র',
     mystery: 'মিস্ট্রি বক্স', math: 'গণিত টাস্ক', hourly: 'ঘণ্টার বোনাস',
-    memory: 'মেমোরি গেম', campaign: 'ক্যাম্পেইন বোনাস',
+    memory: 'মেমোরি গেম', campaign: 'ক্যাম্পেইন বোনাস', plan: 'প্ল্যান বোনাস',
     withdraw_request: 'উইথড্র রিকোয়েস্ট',
     withdraw_refund: 'উইথড্র ফেরত', admin_adjust: 'অ্যাডমিন অ্যাডজাস্ট'
   };
@@ -129,6 +130,7 @@
   var adminUserSearch = '', adminAdjustUserId = null;
   var editingQuizId = null, editingTask = null; // {kind,id}
   var editingPromoId = null, editingProofId = null;
+  var selectedPlan = null; // plan id chosen on the plans page
 
   function loadLocalDb() {
     try {
@@ -153,6 +155,7 @@
       banned: !!u.banned, balance: u.balance, totalEarned: u.totalEarned,
       totalWithdrawn: u.totalWithdrawn, isAdmin: !!u.isAdmin, createdAt: u.createdAt,
       level: u.level || 1, checkinStreak: u.checkinStreak || 0,
+      plan: u.plan || 'free', planExpiresAt: u.planExpiresAt || null,
       telegramVerifyCode: u.telegramVerifyCode || ''
     };
   }
@@ -191,6 +194,11 @@
         return l.userId === me.id && l.type === 'commission2';
       }).reduce(function (sum, l) { return sum + l.amount; }, 0)) : 0,
       tickets: me ? db.supportTickets.filter(function (t) { return t.userId === me.id; }).slice().reverse() : [],
+      minWithdrawForUser: me ? C.withdrawMinFor(db, me.id).minWithdrawForUser : null,
+      hasWithdrawnBefore: me ? C.withdrawMinFor(db, me.id).hasWithdrawnBefore : false,
+      planInfo: me ? C.planInfo(db, me.id) : null,
+      earnedToday: me ? C.capInfo(db, me.id).earnedToday : 0,
+      dailyEarningCap: me ? C.capInfo(db, me.id).dailyEarningCap : 0,
       luckyDraw: me ? C.luckyDrawInfo(db, me.id) : null,
       hourly: me ? C.hourlyState(db, me.id) : null,
       notifications: me ? C.notificationsFor(db, me.id).list : [],
@@ -204,7 +212,13 @@
     };
     if (sessionStorage.getItem('bd_admin') === '1') {
       S.admin = {
-        users: db.users.map(publicUser).slice().reverse(),
+        users: db.users.map(function (u) {
+          return Object.assign(publicUser(u), {
+            sameNetwork: db.referrals.some(function (r) {
+              return r.referredId === u.id && r.sameNetwork;
+            })
+          });
+        }).slice().reverse(),
         withdraws: db.withdraws.slice().reverse().map(function (w) {
           var u = C.findUser(db, w.userId);
           return Object.assign({}, w, { userName: u ? u.name : '', userPhone: u ? u.phone : '' });
@@ -221,6 +235,10 @@
           var u = C.findUser(db, s.userId);
           var t = db.proofTasks.find(function (x) { return x.id === s.taskId; });
           return Object.assign({}, s, { userName: u ? u.name : '', userPhone: u ? u.phone : '', taskTitle: t ? t.title : '', reward: t ? t.reward : 0 });
+        }),
+        planOrders: db.planOrders.slice().reverse().map(function (o) {
+          var u = C.findUser(db, o.userId);
+          return Object.assign({}, o, { userName: u ? u.name : '', userPhone: u ? u.phone : '' });
         }),
         tickets: db.supportTickets.slice().reverse().map(function (t) {
           var u = C.findUser(db, t.userId);
@@ -285,6 +303,8 @@
       socialTasks: [], videoTasks: [], proofTasks: [], proofSubmissions: [],
       ledger: [], withdraws: [], referrals: [], claims: [],
       commissionTotal: 0, commission2Total: 0, tickets: [], luckyDraw: null,
+      minWithdrawForUser: null, hasWithdrawnBefore: false, planInfo: null,
+      earnedToday: 0, dailyEarningCap: 0,
       hourly: null, notifications: [], unreadNotifications: 0, contest: null,
       checkin: null, mission: null, leaderboard: null, admin: null };
   }
@@ -297,6 +317,23 @@
       if (state.settings[k] === undefined) state.settings[k] = defaults[k];
     });
     if (state.user && state.user.level === undefined) state.user.level = 1;
+    if (state.minWithdrawForUser == null && state.user) {
+      var hasWd = (state.withdraws || []).some(function (w) {
+        return w.status === 'pending' || w.status === 'paid';
+      });
+      state.hasWithdrawnBefore = hasWd;
+      state.minWithdrawForUser = hasWd ? state.settings.minWithdraw
+        : (state.settings.firstWithdrawMin == null ? 20 : state.settings.firstWithdrawMin);
+    }
+    if (!state.planInfo && state.user) {
+      var active = state.user.plan && state.user.plan !== 'free' &&
+        state.user.planExpiresAt && new Date(state.user.planExpiresAt) > new Date();
+      state.planInfo = {
+        plan: active ? state.user.plan : 'free',
+        expiresAt: active ? state.user.planExpiresAt : null,
+        pendingOrder: null, orders: []
+      };
+    }
     if (state.mission && state.mission.complete === undefined) {
       state.mission.complete = !!state.mission.checkinDone &&
         state.mission.quizDone >= state.mission.quizTarget &&
@@ -624,6 +661,125 @@
       ICONS.support + ' সাপোর্ট টিকিট</button>' +
       '</div></div></div>';
   }
+  var PLAN_DEFS = [
+    { id: 'plus', name: 'Plus', priceKey: 'planPlusPrice', bonusKey: 'planPlusBonusPercent' },
+    { id: 'pro', name: 'Pro', priceKey: 'planProPrice', bonusKey: 'planProBonusPercent' },
+    { id: 'premium', name: 'Premium', priceKey: 'planPremiumPrice', bonusKey: 'planPremiumBonusPercent' },
+    { id: 'ultra', name: 'Ultra', priceKey: 'planUltraPrice', bonusKey: 'planUltraBonusPercent' }
+  ];
+  function planName(planId) {
+    var d = PLAN_DEFS.find(function (x) { return x.id === planId; });
+    return d ? d.name : 'Free';
+  }
+  function currentPlan() {
+    var info = S.planInfo;
+    if (info && info.plan && info.plan !== 'free') return info;
+    var u = S.user;
+    if (u && u.plan && u.plan !== 'free' && u.planExpiresAt &&
+        new Date(u.planExpiresAt) > new Date()) {
+      return { plan: u.plan, expiresAt: u.planExpiresAt };
+    }
+    return null;
+  }
+  function planBadge() {
+    var cur = currentPlan();
+    if (!cur) return '';
+    return '<span class="badge gold">' + ICONS.crown + ' ' + planName(cur.plan) + ' প্ল্যান</span>';
+  }
+  function planCard() {
+    var cur = currentPlan();
+    var pending = S.planInfo && S.planInfo.pendingOrder;
+    var desc = cur
+      ? planName(cur.plan) + ' প্ল্যান চলছে — মেয়াদ ' + fmtDate(cur.expiresAt) + ' পর্যন্ত। প্রতিটি আয়ে বাড়তি বোনাস পাচ্ছেন।'
+      : 'Plus, Pro, Premium, Ultra — প্ল্যান নিলে প্রতিটি আয়ে বাড়তি বোনাস পাবেন।';
+    return '<div class="card plan-home-card"><div class="row">' +
+      '<span class="ic gold-bg">' + ICONS.crown + '</span>' +
+      '<div class="grow"><h3 style="margin:0">প্ল্যান ' + planBadge() + '</h3>' +
+      '<div class="small muted">' + desc + '</div>' +
+      (pending ? '<div class="small"><span class="badge gold">' + planName(pending.plan) +
+        ' অর্ডার যাচাইয়ের অপেক্ষায়</span></div>' : '') +
+      '</div><button class="btn gold small-btn" data-action="go" data-view="plans">' +
+      (cur ? 'প্ল্যান দেখুন' : 'প্ল্যান নিন') + '</button></div></div>';
+  }
+  function plansView() {
+    var s = S.settings;
+    var cur = currentPlan();
+    var pending = S.planInfo && S.planInfo.pendingOrder;
+    var days = s.planDurationDays == null ? 30 : s.planDurationDays;
+    var html = '<h2 style="margin:2px 2px 12px">প্ল্যান</h2>' +
+      '<div class="card"><p class="muted" style="margin:0">প্ল্যান চালু থাকলে প্রতিটি আয়ের কাজে ' +
+      '<b>বাড়তি বোনাস</b> আলাদা করে ব্যালেন্সে যোগ হবে। মেয়াদ <b>' + days + ' দিন</b>।' +
+      (cur ? '<br>আপনার বর্তমান প্ল্যান: <b>' + planName(cur.plan) + '</b> — মেয়াদ ' +
+        fmtDate(cur.expiresAt) + ' পর্যন্ত।' : '') + '</p>' +
+      (pending ? '<p style="margin:10px 0 0"><span class="badge gold">' +
+        planName(pending.plan) + ' প্ল্যানের অর্ডার (' + money(pending.amount) +
+        ') যাচাইয়ের অপেক্ষায় আছে — TrxID: ' + esc(pending.trxId) + '</span></p>' : '') +
+      '</div><div class="plan-grid">';
+    html += PLAN_DEFS.map(function (d) {
+      var price = s[d.priceKey], bonus = s[d.bonusKey];
+      var isCurrent = cur && cur.plan === d.id;
+      return '<div class="card plan-card' + (isCurrent ? ' plan-current' : '') +
+        (selectedPlan === d.id ? ' plan-selected' : '') + '">' +
+        '<div class="row"><span class="ic gold-bg">' + ICONS.crown + '</span>' +
+        '<h3 style="margin:0" class="grow">' + d.name + '</h3>' +
+        (isCurrent ? '<span class="badge green">চলছে</span>' : '') + '</div>' +
+        '<div class="plan-price">' + money(price) + '<span class="small muted"> / ' + days + ' দিন</span></div>' +
+        '<p class="small muted" style="margin:4px 0 12px">প্রতিটি আয়ে বাড়তি <b>' + bonus + '% বোনাস</b></p>' +
+        '<button class="btn ' + (selectedPlan === d.id ? 'plain' : 'gold') + ' block" data-action="plan-select" data-plan="' + d.id + '"' +
+        (pending ? ' disabled' : '') + '>' +
+        (isCurrent ? 'মেয়াদ বাড়ান' : d.name + ' প্ল্যান নিন') + '</button></div>';
+    }).join('') + '</div>';
+    if (pending) {
+      html += '<div class="card"><p class="muted" style="margin:0">আপনার অর্ডারটি যাচাই হচ্ছে। ' +
+        'অনুমোদন হলে প্ল্যান চালু হবে আর নোটিফিকেশন পাবেন। সমস্যা হলে সাপোর্ট টিকিট খুলুন।</p></div>';
+    } else if (selectedPlan) {
+      var def = PLAN_DEFS.find(function (x) { return x.id === selectedPlan; });
+      var payNum = String(s.planPaymentNumber || '').trim();
+      var payMethod = s.planPaymentMethod || 'bKash';
+      html += '<div class="card"><h3>' + def.name + ' প্ল্যান — পেমেন্ট করুন</h3>';
+      if (!payNum) {
+        html += '<p class="muted">পেমেন্ট নম্বর এখনো সেট করা হয়নি, সাপোর্টে যোগাযোগ করুন।</p>' +
+          '<button class="btn plain" data-action="go" data-view="support">সাপোর্ট টিকিট খুলুন</button>';
+      } else {
+        html += '<p class="muted small">নিচের <b>' + esc(payMethod) + '</b> নম্বরে <b>' +
+          money(s[def.priceKey]) + '</b> পাঠান, তারপর আপনার নম্বর আর TrxID বসিয়ে জমা দিন। ' +
+          'যাচাই শেষে প্ল্যান চালু হবে।</p>' +
+          '<div class="copy-row"><input type="text" readonly value="' + esc(payNum) + '">' +
+          '<button class="btn" data-action="copy" data-text="' + esc(payNum) + '">নম্বর কপি</button></div>' +
+          '<form data-form="plan-order" class="mt"><input type="hidden" name="plan" value="' + def.id + '">' +
+          '<div class="form-grid">' +
+          '<label class="field">আপনার ' + esc(payMethod) + ' নম্বর<input type="tel" name="senderNumber" required maxlength="11" placeholder="01XXXXXXXXX"></label>' +
+          '<label class="field">TrxID<input type="text" name="trxId" required maxlength="30" placeholder="যেমন: 9HX7K2LMNP" style="text-transform:uppercase"></label>' +
+          '</div><button class="btn" type="submit">অর্ডার জমা দিন — ' + money(s[def.priceKey]) + '</button></form>';
+      }
+      html += '</div>';
+    }
+    var orders = (S.planInfo && S.planInfo.orders) || [];
+    if (orders.length) {
+      html += '<div class="card"><h3>আমার প্ল্যান অর্ডার</h3>' + orders.map(function (o) {
+        var badge = o.status === 'approved' ? '<span class="badge green">চালু হয়েছে</span>'
+          : o.status === 'rejected' ? '<span class="badge red">বাতিল</span>'
+          : '<span class="badge gold">যাচাইয়ের অপেক্ষায়</span>';
+        return '<div class="list-row"><div class="grow"><div class="title">' +
+          planName(o.plan) + ' প্ল্যান — ' + money(o.amount) + '</div>' +
+          '<div class="small muted">TrxID: ' + esc(o.trxId) + ' • ' + fmtDate(o.createdAt) + '</div></div>' +
+          badge + '</div>';
+      }).join('') + '</div>';
+    }
+    return html;
+  }
+  function capLine() {
+    var cap = S.dailyEarningCap;
+    if (!cap || !(cap > 0)) return '';
+    var earned = S.earnedToday || 0;
+    var pct = Math.min(100, Math.round((earned / cap) * 100));
+    return '<div class="card"><div class="row"><span class="ic">' + ICONS.target + '</span>' +
+      '<div class="grow"><h3 style="margin:0">আজকের আয়</h3>' +
+      '<div class="small muted">' + money(earned) + ' / ' + money(cap) +
+      (earned >= cap ? ' — আজকের সীমা শেষ, আগামীকাল আবার আয় করতে পারবেন' : '') +
+      '</div></div></div>' +
+      '<div class="progress" style="margin-top:10px"><div style="width:' + pct + '%"></div></div></div>';
+  }
   function homeView() {
     var s = S.settings, u = S.user;
     var quizLeft = Math.max(0, s.quizDailyLimit - claimsToday('quiz').length);
@@ -638,13 +794,15 @@
     if (s.notice) html += '<div class="notice-box">' + esc(s.notice) + '</div>';
     html += campaignBanner();
     html += '<div class="card wallet-card">' +
-      '<div class="label">আসসালামু আলাইকুম, ' + esc(u.name.split(' ')[0]) + ' — আপনার ব্যালেন্স ' + levelBadge(u) + '</div>' +
+      '<div class="label">আসসালামু আলাইকুম, ' + esc(u.name.split(' ')[0]) + ' — আপনার ব্যালেন্স ' + levelBadge(u) + ' ' + planBadge() + '</div>' +
       '<div class="amount">' + money(u.balance) + '</div>' +
       '<div class="wallet-stats">' +
         '<div><div class="n">' + money(u.totalEarned) + '</div><div class="t">মোট আয়</div></div>' +
         '<div><div class="n">' + money(u.totalWithdrawn) + '</div><div class="t">মোট উইথড্র</div></div>' +
         '<div><div class="n">' + S.referrals.length + ' জন</div><div class="t">রেফার করেছেন</div></div>' +
       '</div></div>';
+    html += capLine();
+    html += planCard();
     html += checkinMissionCard();
     html += '<h3 style="margin:4px 2px 10px">আজকের আয়ের কাজ</h3><div class="earn-grid">' +
       earnTile('quiz', ICONS.quiz, false, 'কুইজ খেলুন', 'সঠিক উত্তরে ' + money(s.quizReward), 'আজ বাকি ' + quizLeft + 'টি প্রশ্ন') +
@@ -703,7 +861,7 @@
     else if (earnTab === 'math') body = mathView();
     else if (earnTab === 'memory') body = memoryView();
     else if (earnTab === 'hourly') body = hourlyView();
-    return '<h2 style="margin:2px 2px 12px">আয় করুন</h2>' + earnChips() + body;
+    return '<h2 style="margin:2px 2px 12px">আয় করুন</h2>' + capLine() + earnChips() + body;
   }
 
   function quizView() {
@@ -1060,9 +1218,10 @@
       '<div class="amount">' + money(u.balance) + '</div>' +
       '<div class="wallet-stats"><div><div class="n">' + money(u.totalEarned) + '</div><div class="t">মোট আয়</div></div>' +
       '<div><div class="n">' + money(u.totalWithdrawn) + '</div><div class="t">মোট উইথড্র</div></div></div></div>';
+    var wdMin = S.minWithdrawForUser == null ? s.minWithdraw : S.minWithdrawForUser;
     html += '<div class="card"><h3>টাকা তুলুন (উইথড্র)</h3>' +
-      '<p class="muted small">bKash/Nagad সর্বনিম্ন <b>' + money(s.minWithdraw) + '</b>, মোবাইল রিচার্জ সর্বনিম্ন <b>' +
-      money(s.rechargeMinWithdraw == null ? 20 : s.rechargeMinWithdraw) + '</b>। রিকোয়েস্ট পাঠালে ব্যালেন্স থেকে টাকা কেটে রাখা হবে; ' +
+      '<p class="muted small">সর্বনিম্ন <b>' + money(wdMin) + '</b> উত্তোলন করা যাবে। ' +
+      'রিকোয়েস্ট পাঠালে ব্যালেন্স থেকে টাকা কেটে রাখা হবে; ' +
       'অ্যাডমিন যাচাই করে পেমেন্ট পাঠাবেন। বাতিল হলে টাকা ব্যালেন্সে ফেরত যাবে।</p>' +
       '<form data-form="withdraw"><div class="form-grid">' +
       '<label class="field">মাধ্যম<select name="method" id="wdMethod"><option value="bKash">bKash</option>' +
@@ -1071,7 +1230,7 @@
       C.RECHARGE_OPERATORS.map(function (op) { return '<option value="' + op + '">' + op + '</option>'; }).join('') +
       '</select></label>' +
       '<label class="field">নম্বর<input type="tel" name="number" required maxlength="11" placeholder="01XXXXXXXXX"></label>' +
-      '<label class="field">পরিমাণ (টাকা)<input type="number" name="amount" id="wdAmount" required min="1" step="1" placeholder="' + s.minWithdraw + '"></label>' +
+      '<label class="field">পরিমাণ (টাকা)<input type="number" name="amount" id="wdAmount" required min="' + wdMin + '" step="any" placeholder="' + wdMin + '"></label>' +
       '</div><button class="btn" type="submit">উইথড্র রিকোয়েস্ট পাঠান</button></form></div>';
     if (S.withdraws.length) {
       html += '<div class="card"><h3>উইথড্র ইতিহাস</h3>' + S.withdraws.map(function (w) {
@@ -1143,6 +1302,12 @@
       '<div class="list-row"><div class="grow"><div class="title">আপনার লেভেল</div>' +
         '<div class="small muted">রেফার ও মোট আয় বাড়লে লেভেল বাড়বে, প্রতি লেভেলে বোনাস ' + money(S.settings.levelBonus || 10) + '</div></div>' +
         levelBadge(u) + '</div>' +
+      '<div class="list-row"><div class="grow"><div class="title">আপনার প্ল্যান</div>' +
+        '<div class="small muted">' + (currentPlan()
+          ? planName(currentPlan().plan) + ' — মেয়াদ ' + fmtDate(currentPlan().expiresAt) + ' পর্যন্ত'
+          : 'প্ল্যান নিলে প্রতিটি আয়ে বাড়তি বোনাস পাবেন') + '</div></div>' +
+        (currentPlan() ? planBadge() + ' ' : '') +
+        '<button class="btn gold small-btn" data-action="go" data-view="plans">' + ICONS.crown + ' প্ল্যান</button></div>' +
       '<div class="list-row"><div class="grow"><div class="title">রেফার কোড</div></div><b>' + esc(u.referralCode) + '</b></div>' +
       '<div class="list-row"><div class="grow"><div class="title">টেলিগ্রাম জয়েন</div></div>' +
         (u.telegramJoined ? '<span class="badge green">জয়েন করেছেন</span>' : '<span class="badge red">জয়েন করেননি</span>') + '</div>' +
@@ -1214,6 +1379,7 @@
       ['social', 'সোশ্যাল টাস্ক'], ['video', 'ভিডিও টাস্ক'], ['proof', 'প্রুফ টাস্ক'],
       ['promo', 'প্রোমো কোড'], ['contest', 'কুইজ প্রতিযোগিতা'],
       ['luckydraw', 'লাকি ড্র'], ['tickets', 'সাপোর্ট টিকিট'],
+      ['plans', 'প্ল্যান অর্ডার'],
       ['notifications', 'নোটিফিকেশন'], ['reports', 'রিপোর্ট'],
       ['settings', 'সেটিংস'], ['ledger', 'লেজার ও ব্যাকআপ']];
     var html = '<div class="admin-head"><img src="logo-192.png" alt="">' +
@@ -1228,6 +1394,7 @@
       if (t[0] === 'withdraws' && S.admin.stats.pendingWithdraws) badge = ' (' + S.admin.stats.pendingWithdraws + ')';
       if (t[0] === 'proof' && S.admin.stats.pendingProofs) badge = ' (' + S.admin.stats.pendingProofs + ')';
       if (t[0] === 'tickets' && S.admin.stats.openTickets) badge = ' (' + S.admin.stats.openTickets + ')';
+      if (t[0] === 'plans' && S.admin.stats.pendingPlanOrders) badge = ' (' + S.admin.stats.pendingPlanOrders + ')';
       return '<button class="chip' + (adminTab === t[0] ? ' active' : '') + '" data-action="admin-tab" data-tab="' + t[0] + '">' + t[1] + badge + '</button>';
     }).join('') + '</div>';
     if (adminTab === 'dashboard') html += adminDashboard();
@@ -1243,6 +1410,7 @@
     else if (adminTab === 'contest') html += adminContest();
     else if (adminTab === 'luckydraw') html += adminLuckyDraw();
     else if (adminTab === 'tickets') html += adminTickets();
+    else if (adminTab === 'plans') html += adminPlans();
     else if (adminTab === 'notifications') html += adminNotifications();
     else if (adminTab === 'reports') html += adminReports();
     else if (adminTab === 'settings') html += adminSettings();
@@ -1267,6 +1435,8 @@
       statCard((st.pendingReferrals || 0) + 'টি', 'অপেক্ষমাণ রেফার বোনাস') +
       statCard((st.openTickets || 0) + 'টি', 'খোলা সাপোর্ট টিকিট') +
       statCard((st.drawTicketsThisWeek || 0) + 'টি', 'এই সপ্তাহের লাকি ড্র টিকিট') +
+      statCard((st.pendingPlanOrders || 0) + 'টি', 'অপেক্ষমাণ প্ল্যান অর্ডার') +
+      statCard((st.activePlans || 0) + ' জন', 'প্ল্যান চালু আছে') +
       statCard(SUPABASE_MODE ? 'Supabase' : 'লোকাল', 'ডাটাবেস মোড') +
       '</div>';
     var pending = S.admin.withdraws.filter(function (w) { return w.status === 'pending'; });
@@ -1298,6 +1468,27 @@
       (S.admin.withdraws.length ? S.admin.withdraws.map(adminWithdrawRow).join('')
         : '<div class="empty"><div class="big">কোনো উইথড্র রিকোয়েস্ট নেই</div></div>') + '</div>';
   }
+  function adminPlans() {
+    var orders = S.admin.planOrders || [];
+    var pending = orders.filter(function (o) { return o.status === 'pending'; });
+    function row(o) {
+      var badge = o.status === 'approved' ? '<span class="badge green">চালু হয়েছে</span>'
+        : o.status === 'rejected' ? '<span class="badge red">বাতিল</span>'
+        : '<span class="badge gold">অপেক্ষমাণ</span>';
+      var actions = o.status === 'pending'
+        ? '<div class="row"><button class="btn small-btn" data-action="plan-approve" data-id="' + o.id + '">অনুমোদন করুন</button>' +
+          '<button class="btn danger small-btn" data-action="plan-reject" data-id="' + o.id + '">বাতিল</button></div>' : '';
+      return '<div class="list-row"><div class="grow"><div class="title">' +
+        esc(o.userName || '') + ' — ' + planName(o.plan) + ' প্ল্যান, ' + money(o.amount) + '</div>' +
+        '<div class="small muted">পাঠিয়েছেন: ' + esc(o.senderNumber) + ' • TrxID: <b>' + esc(o.trxId) +
+        '</b> • ' + fmtDate(o.createdAt) + '</div></div>' + badge + actions + '</div>';
+    }
+    return '<div class="card"><h3>প্ল্যান অর্ডার (' + pending.length + 'টি অপেক্ষমাণ)</h3>' +
+      '<p class="muted small">আগে নিজের ' + esc(S.settings.planPaymentMethod || 'bKash') +
+      ' অ্যাপে TrxID মিলিয়ে টাকা এসেছে কিনা দেখুন, তারপর অনুমোদন করুন — প্ল্যান সঙ্গে সঙ্গে চালু হবে।</p>' +
+      (orders.length ? orders.map(row).join('')
+        : '<div class="empty"><div class="big">কোনো প্ল্যান অর্ডার নেই</div></div>') + '</div>';
+  }
   function adminUsers() {
     var q = adminUserSearch.toLowerCase();
     var users = S.admin.users.filter(function (u) {
@@ -1319,15 +1510,26 @@
       }
     }
     html += '<div class="table-scroll mt"><table class="admin-table"><thead><tr>' +
-      '<th>নাম</th><th>যোগাযোগ</th><th>ব্যালেন্স</th><th>মোট আয়</th><th>রেফার কোড</th><th>অবস্থা</th><th>কাজ</th>' +
+      '<th>নাম</th><th>যোগাযোগ</th><th>ব্যালেন্স</th><th>মোট আয়</th><th>রেফার কোড</th><th>প্ল্যান</th><th>অবস্থা</th><th>কাজ</th>' +
       '</tr></thead><tbody>' +
       users.map(function (u) {
         return '<tr><td><b>' + esc(u.name) + '</b><br><span class="small muted">' + fmtDate(u.createdAt) + '</span></td>' +
           '<td>' + esc(u.phone) + '<br><span class="small muted">' + esc(u.email) + '</span></td>' +
           '<td><b>' + money(u.balance) + '</b></td><td>' + money(u.totalEarned) + '</td>' +
           '<td>' + esc(u.referralCode) + '</td>' +
+          '<td>' + (u.plan && u.plan !== 'free' && u.planExpiresAt && new Date(u.planExpiresAt) > new Date()
+            ? '<span class="badge gold">' + planName(u.plan) + '</span><br><span class="small muted">' +
+              fmtDate(u.planExpiresAt) + ' পর্যন্ত</span>'
+            : '<span class="badge">Free</span>') +
+          '<div class="row" style="margin-top:6px"><select id="planSet-' + u.id + '">' +
+          '<option value="free">Free</option>' +
+          PLAN_DEFS.map(function (d) {
+            return '<option value="' + d.id + '"' + (u.plan === d.id ? ' selected' : '') + '>' + d.name + '</option>';
+          }).join('') + '</select>' +
+          '<button class="btn plain small-btn" data-action="plan-set" data-id="' + u.id + '">বসান</button></div></td>' +
           '<td>' + (u.banned ? '<span class="badge red">বন্ধ</span>' : '<span class="badge green">সক্রিয়</span>') +
-          (u.telegramJoined ? '' : '<br><span class="badge gold">টেলিগ্রাম বাকি</span>') + '</td>' +
+          (u.telegramJoined ? '' : '<br><span class="badge gold">টেলিগ্রাম বাকি</span>') +
+          (u.sameNetwork ? '<br><span class="badge red">একই নেটওয়ার্ক</span>' : '') + '</td>' +
           '<td><div class="row">' +
           '<button class="btn plain small-btn" data-action="adjust-open" data-id="' + u.id + '">ব্যালেন্স</button>' +
           '<button class="btn ' + (u.banned ? 'plain' : 'danger') + ' small-btn" data-action="ban-toggle" data-id="' + u.id + '" data-banned="' + (u.banned ? '1' : '0') + '">' +
@@ -1671,6 +1873,7 @@
     }
     return '<div class="card"><h3>অ্যাপ সেটিংস</h3><form data-form="settings"><div class="form-grid">' +
       numField('referralBonus', 'রেফার বোনাস (টাকা)', s.referralBonus) +
+      numField('firstWithdrawMin', 'প্রথম উইথড্র সর্বনিম্ন (টাকা)', s.firstWithdrawMin == null ? 20 : s.firstWithdrawMin) +
       numField('minWithdraw', 'সর্বনিম্ন উইথড্র (টাকা)', s.minWithdraw) +
       numField('quizReward', 'কুইজ সঠিক উত্তরে (টাকা)', s.quizReward) +
       numField('quizDailyLimit', 'দিনে সর্বোচ্চ কুইজ প্রশ্ন', s.quizDailyLimit, '1') +
@@ -1687,7 +1890,6 @@
       numField('contestPrize1', 'কুইজ প্রতিযোগিতা ১ম পুরস্কার (টাকা)', s.contestPrize1) +
       numField('contestPrize2', 'কুইজ প্রতিযোগিতা ২য় পুরস্কার (টাকা)', s.contestPrize2) +
       numField('contestPrize3', 'কুইজ প্রতিযোগিতা ৩য় পুরস্কার (টাকা)', s.contestPrize3) +
-      numField('rechargeMinWithdraw', 'সর্বনিম্ন মোবাইল রিচার্জ (টাকা)', s.rechargeMinWithdraw) +
       numField('referralCommission2Percent', '২য় লেভেল রেফার কমিশন (%) — সর্বোচ্চ ২০', s.referralCommission2Percent == null ? 2 : s.referralCommission2Percent) +
       numField('luckyDrawPrize', 'লাকি ড্র পুরস্কার (টাকা)', s.luckyDrawPrize == null ? 200 : s.luckyDrawPrize) +
       numField('mysteryDailyLimit', 'দিনে মিস্ট্রি বক্স', s.mysteryDailyLimit == null ? 1 : s.mysteryDailyLimit, '1') +
@@ -1699,7 +1901,28 @@
       numField('memoryReward', 'মেমোরি গেম পুরস্কার (টাকা)', s.memoryReward == null ? 1 : s.memoryReward) +
       numField('memoryDailyLimit', 'দিনে মেমোরি গেম', s.memoryDailyLimit == null ? 3 : s.memoryDailyLimit, '1') +
       numField('campaignBonusPercent', 'ক্যাম্পেইন বাড়তি বোনাস (%) — সর্বোচ্চ ১০০', s.campaignBonusPercent == null ? 10 : s.campaignBonusPercent) +
+      numField('planPlusPrice', 'Plus প্ল্যানের দাম (টাকা)', s.planPlusPrice == null ? 99 : s.planPlusPrice) +
+      numField('planPlusBonusPercent', 'Plus প্ল্যান বোনাস (%)', s.planPlusBonusPercent == null ? 10 : s.planPlusBonusPercent) +
+      numField('planProPrice', 'Pro প্ল্যানের দাম (টাকা)', s.planProPrice == null ? 199 : s.planProPrice) +
+      numField('planProBonusPercent', 'Pro প্ল্যান বোনাস (%)', s.planProBonusPercent == null ? 25 : s.planProBonusPercent) +
+      numField('planPremiumPrice', 'Premium প্ল্যানের দাম (টাকা)', s.planPremiumPrice == null ? 399 : s.planPremiumPrice) +
+      numField('planPremiumBonusPercent', 'Premium প্ল্যান বোনাস (%)', s.planPremiumBonusPercent == null ? 50 : s.planPremiumBonusPercent) +
+      numField('planUltraPrice', 'Ultra প্ল্যানের দাম (টাকা)', s.planUltraPrice == null ? 799 : s.planUltraPrice) +
+      numField('planUltraBonusPercent', 'Ultra প্ল্যান বোনাস (%)', s.planUltraBonusPercent == null ? 100 : s.planUltraBonusPercent) +
+      numField('planDurationDays', 'প্ল্যানের মেয়াদ (দিন)', s.planDurationDays == null ? 30 : s.planDurationDays, '1') +
+      numField('dailyEarningCap', 'দৈনিক আয়ের সীমা (টাকা) — ০ দিলে সীমা নেই', s.dailyEarningCap == null ? 100 : s.dailyEarningCap) +
+      numField('withdrawMinAccountDays', 'উত্তোলনের আগে অ্যাকাউন্টের বয়স (দিন) — ০ দিলে বন্ধ', s.withdrawMinAccountDays == null ? 2 : s.withdrawMinAccountDays, '1') +
+      numField('withdrawMinReferrals', 'উত্তোলনে সর্বনিম্ন সফল রেফার — ০ দিলে বন্ধ', s.withdrawMinReferrals == null ? 0 : s.withdrawMinReferrals, '1') +
+      numField('withdrawCooldownDays', 'দুই উত্তোলনের মাঝে বিরতি (দিন) — ০ দিলে বন্ধ', s.withdrawCooldownDays == null ? 7 : s.withdrawCooldownDays, '1') +
+      numField('taskCooldownSeconds', 'দুই টাস্কের মাঝে বিরতি (সেকেন্ড) — ০ দিলে বন্ধ', s.taskCooldownSeconds == null ? 10 : s.taskCooldownSeconds, '1') +
+      numField('quizWrongLimit', 'দিনে সর্বোচ্চ ভুল কুইজ উত্তর — ০ দিলে বন্ধ', s.quizWrongLimit == null ? 3 : s.quizWrongLimit, '1') +
       '</div>' +
+      '<div class="form-grid">' +
+      '<label class="field">প্ল্যান পেমেন্ট নম্বর <span class="hint">(আপনার bKash/Nagad নম্বর — খালি রাখলে প্ল্যান কেনা বন্ধ থাকবে)</span>' +
+      '<input type="tel" name="planPaymentNumber" maxlength="11" value="' + esc(s.planPaymentNumber || '') + '" placeholder="01XXXXXXXXX"></label>' +
+      '<label class="field">প্ল্যান পেমেন্টের মাধ্যম<select name="planPaymentMethod">' +
+      '<option value="bKash"' + (s.planPaymentMethod === 'Nagad' ? '' : ' selected') + '>bKash</option>' +
+      '<option value="Nagad"' + (s.planPaymentMethod === 'Nagad' ? ' selected' : '') + '>Nagad</option></select></label></div>' +
       '<div class="form-grid">' +
       '<label class="field">বিশেষ ক্যাম্পেইন<select name="campaignEnabled">' +
       '<option value="0"' + (s.campaignEnabled ? '' : ' selected') + '>বন্ধ</option>' +
@@ -1762,6 +1985,7 @@
     else if (view === 'profile') app.innerHTML = profileView();
     else if (view === 'notifications') app.innerHTML = notificationsView();
     else if (view === 'support') app.innerHTML = supportView();
+    else if (view === 'plans') app.innerHTML = plansView();
     else app.innerHTML = homeView();
     startCountdownTicker();
   }
@@ -2221,6 +2445,29 @@
       simpleEarn('bd_claim_mission', function () { return C.claimMission(db, S.user.id); },
         function (res) { return 'মিশন বোনাস ' + money(res.reward) + ' ব্যালেন্সে যোগ হয়েছে।'; });
     }
+    else if (action === 'plan-select') {
+      selectedPlan = el.getAttribute('data-plan'); render();
+      window.scrollTo(0, document.body.scrollHeight);
+    }
+    else if (action === 'plan-approve' || action === 'plan-reject') {
+      var planApprove = action === 'plan-approve';
+      if (!confirm(planApprove ? 'TrxID মিলিয়ে টাকা পেয়েছেন তো? অনুমোদন করলেই প্ল্যান চালু হবে।'
+                                : 'এই প্ল্যান অর্ডার বাতিল করবেন?')) return;
+      adminCall('bd_admin_process_plan',
+        { p_order_id: el.getAttribute('data-id'), p_approve: planApprove },
+        function () { return C.processPlanOrder(db, el.getAttribute('data-id'), planApprove); },
+        planApprove ? 'প্ল্যান চালু হয়েছে।' : 'অর্ডার বাতিল হয়েছে।');
+    }
+    else if (action === 'plan-set') {
+      var planSel = document.getElementById('planSet-' + el.getAttribute('data-id'));
+      var planVal = planSel ? planSel.value : 'free';
+      if (!confirm(planVal === 'free' ? 'এই ইউজারের প্ল্যান বন্ধ করবেন?'
+                                      : 'এই ইউজারকে ' + planName(planVal) + ' প্ল্যান বসাবেন?')) return;
+      adminCall('bd_admin_set_plan',
+        { p_user_id: el.getAttribute('data-id'), p_plan: planVal },
+        function () { return C.adminSetPlan(db, el.getAttribute('data-id'), planVal); },
+        'প্ল্যান আপডেট হয়েছে।');
+    }
     else if (action === 'csv') downloadCsv(el.getAttribute('data-kind'));
     else if (action === 'promo-edit') { editingPromoId = el.getAttribute('data-id'); render(); window.scrollTo(0, 0); }
     else if (action === 'promo-edit-cancel') { editingPromoId = null; render(); }
@@ -2417,7 +2664,18 @@
         referralCommissionPercent: Number(get('referralCommissionPercent')),
         contestPrize1: Number(get('contestPrize1')), contestPrize2: Number(get('contestPrize2')),
         contestPrize3: Number(get('contestPrize3')),
-        rechargeMinWithdraw: Number(get('rechargeMinWithdraw')),
+        firstWithdrawMin: Number(get('firstWithdrawMin')),
+        planPlusPrice: Number(get('planPlusPrice')),
+        planPlusBonusPercent: Number(get('planPlusBonusPercent')),
+        planProPrice: Number(get('planProPrice')),
+        planProBonusPercent: Number(get('planProBonusPercent')),
+        planPremiumPrice: Number(get('planPremiumPrice')),
+        planPremiumBonusPercent: Number(get('planPremiumBonusPercent')),
+        planUltraPrice: Number(get('planUltraPrice')),
+        planUltraBonusPercent: Number(get('planUltraBonusPercent')),
+        planDurationDays: Number(get('planDurationDays')),
+        planPaymentNumber: get('planPaymentNumber'),
+        planPaymentMethod: get('planPaymentMethod'),
         referralCommission2Percent: Number(get('referralCommission2Percent')),
         luckyDrawPrize: Number(get('luckyDrawPrize')),
         mysteryDailyLimit: Number(get('mysteryDailyLimit')),
@@ -2598,6 +2856,20 @@
     } else if (kind === 'math-answer') {
       done();
       answerMathUi(Number(get('answer')));
+    } else if (kind === 'plan-order') {
+      var planInput = { plan: get('plan'), senderNumber: get('senderNumber'), trxId: get('trxId') };
+      if (SUPABASE_MODE) {
+        sbRpc('bd_request_plan', { p_plan: planInput.plan,
+          p_sender: planInput.senderNumber, p_trxid: planInput.trxId })
+          .then(function () { done(); selectedPlan = null;
+            toast('অর্ডার জমা হয়েছে। যাচাই শেষে প্ল্যান চালু হবে।'); refreshAndRender(); })
+          .catch(function (e) { done(); toast(e.message); });
+      } else {
+        var por = C.requestPlan(db, S.user.id, planInput); done();
+        if (!por.ok) { toast(por.error); return; }
+        saveLocalDb(); selectedPlan = null;
+        toast('অর্ডার জমা হয়েছে। যাচাই শেষে প্ল্যান চালু হবে।'); refreshAndRender();
+      }
     } else if (kind === 'broadcast') {
       var bTitle = get('title'), bBody = get('body');
       if (SUPABASE_MODE) {
