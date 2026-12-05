@@ -1,6 +1,6 @@
 /* BD INCOME service worker. Bump CACHE_VERSION on every release so users
    never get stuck on an old cached version. */
-var CACHE_VERSION = 'bd-income-v10';
+var CACHE_VERSION = 'bd-income-v11';
 var CORE_FILES = ['./', 'index.html', 'styles.css', 'config.js', 'core.js', 'app.js',
   'logo-192.png', 'logo-512.png', 'favicon.png', 'manifest.webmanifest'];
 

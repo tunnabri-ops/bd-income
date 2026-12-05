@@ -59,7 +59,7 @@
     toastTimer = setTimeout(function () { t.classList.remove('show'); }, 3400);
   }
   function icon(paths) {
-    return '<svg viewBox="0 0 24 24" fill="none" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + paths + '</svg>';
+    return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + paths + '</svg>';
   }
   var ICONS = {
     home: icon('<path d="M3 10.5 12 3l9 7.5"/><path d="M5 9.5V21h14V9.5"/><path d="M9.5 21v-6h5v6"/>'),
@@ -105,6 +105,7 @@
     typing: icon('<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h.01M18 14h.01M9 14h6"/>'),
     search: icon('<circle cx="11" cy="11" r="7"/><path d="m20.5 20.5-4.8-4.8"/>'),
     puzzle: icon('<path d="M9 4h4v3a2.5 2.5 0 1 0 3 0V4h4v6h-3a2.5 2.5 0 1 0 0 3h3v7H9v-3a2.5 2.5 0 1 0-3 0v3H4V9h3a2.5 2.5 0 1 0 2-2.6z" transform="translate(0.5 0)"/>'),
+    dots: icon('<circle cx="12" cy="5" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="12" r="1.6" fill="currentColor" stroke="none"/><circle cx="12" cy="19" r="1.6" fill="currentColor" stroke="none"/>'),
     poll: icon('<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/><path d="m14.5 7.5 2 2 4-4.5"/>')
   };
   var LEDGER_LABELS = {
@@ -131,6 +132,7 @@
   var S = null;               // unified view state
   var view = 'home';          // home | earn | wallet | refer | profile
   var earnTab = 'quiz';       // quiz | ad | youtube | spin
+  var earnMenuOpen = false;   // three-dot category menu on the Earn page
   var adminTab = 'dashboard';
   var authTab = 'login';
   var authError = '', authNotice = '';
@@ -560,32 +562,6 @@
     for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
     return out;
   }
-  function pushCard() {
-    if (!S.user || !pushPublicKey()) return '';
-    if (!pushSupported()) {
-      return '<div class="card"><div class="row"><span class="ic">' + ICONS.bell + '</span>' +
-        '<div class="grow"><h3 style="margin:0">Push notifications</h3>' +
-        '<div class="small muted">Open boxnogor.xyz in Chrome and install the app ' +
-        'to get notifications on your phone.</div></div></div></div>';
-    }
-    if (Notification.permission === 'denied') {
-      return '<div class="card"><div class="row"><span class="ic">' + ICONS.bell + '</span>' +
-        '<div class="grow"><h3 style="margin:0">Push notifications are blocked</h3>' +
-        '<div class="small muted">Allow notifications for this site in your ' +
-        'browser settings to receive updates.</div></div></div></div>';
-    }
-    if (S.pushSubscribed && Notification.permission === 'granted') {
-      return '<div class="card"><div class="row"><span class="ic">' + ICONS.bell + '</span>' +
-        '<div class="grow"><h3 style="margin:0">Push notifications on</h3>' +
-        '<div class="small muted">Admin updates will reach this phone.</div></div>' +
-        '<button class="btn plain small-btn" data-action="push-disable">Turn off</button></div></div>';
-    }
-    return '<div class="card"><div class="row"><span class="ic">' + ICONS.bell + '</span>' +
-      '<div class="grow"><h3 style="margin:0">Enable notifications</h3>' +
-      '<div class="small muted">Get payment and new-task updates on your phone.</div></div>' +
-      '<button class="btn gold small-btn" data-action="push-enable">' +
-      ICONS.bell + ' Enable</button></div></div>';
-  }
   function savePushSubscription(sub) {
     var json = sub.toJSON ? sub.toJSON() : sub;
     var keys = json.keys || {};
@@ -810,9 +786,13 @@
   function checkinMissionCard() {
     var s = S.settings, ci = S.checkin, m = S.mission;
     if (!ci || !m) return '';
+    var dayLetters = ['S', 'M', 'T', 'W', 'T', 'F', 'S'];
     var dots = ci.recentDates.map(function (d) {
-      return '<span class="day-dot' + (d.done ? ' done' : '') + (d.isToday ? ' today' : '') + '" title="' + d.date + '">' +
-        (d.done ? '✓' : '·') + '</span>';
+      var wd = dayLetters[new Date(d.date + 'T00:00:00Z').getUTCDay()] || '·';
+      return '<span class="day-dot' + (d.done ? ' done' : '') + (d.isToday ? ' today' : '') +
+        '" title="' + d.date + (d.isToday ? ' (today)' : '') + '" aria-label="' + d.date +
+        (d.done ? ' checked in' : ' not checked in') + (d.isToday ? ', today' : '') + '">' +
+        (d.done ? '✓' : wd) + '</span>';
     }).join('');
     function missionRow(label, done, target) {
       var pct = Math.min(100, Math.round((done / Math.max(1, target)) * 100));
@@ -1117,7 +1097,6 @@
     html += birthdayCard();
     html += capLine();
     html += planCard();
-    html += pushCard();
     html += checkinMissionCard();
     html += '<h3 style="margin:4px 2px 10px">Today\'s earning tasks</h3><div class="earn-grid">' +
       earnTile('quiz', ICONS.quiz, false, 'Play quiz',
@@ -1129,7 +1108,7 @@
             : ' correct in total')) +
       earnTile('ad', ICONS.ad, true, 'Watch ads', 'Earn by watching ads', S.adTasks.length ? adLeft + ' left today' : 'Coming soon') +
       earnTile('youtube', ICONS.youtube, false, 'YouTube tasks', 'Channel subscribe tasks', S.ytTasks.length ? S.ytTasks.length + ' tasks available' : 'Coming soon') +
-      earnTile('spin', ICONS.spin, true, 'Spin', 'Win up to ' + money(10), spinLeft + ' spins left today') +
+      earnTile('spin', ICONS.spin, true, 'Spin', 'Win ' + money(1) + '–' + money(10) + ' every spin', spinLeft + ' spins left today') +
       earnTile('scratch', ICONS.gift, false, 'Scratch card', 'Scratch to win up to ' + money(5), scratchLeft + ' cards left today') +
       earnTile('social', ICONS.social, true, 'Social tasks', 'Follow / join tasks', S.socialTasks.length ? S.socialTasks.length + ' tasks available' : 'Coming soon') +
       earnTile('video', ICONS.video, false, 'Watch videos', 'Earn by watching videos', S.videoTasks.length ? S.videoTasks.length + ' videos available' : 'Coming soon') +
@@ -1171,20 +1150,44 @@
   }
 
   /* ---------------- earn views ---------------- */
-  function earnChips() {
-    var tabs = [['quiz', 'Quiz'], ['ad', 'Watch Ads'], ['youtube', 'YouTube'], ['spin', 'Spin'],
-      ['scratch', 'Scratch Card'], ['mystery', 'Mystery Box'], ['math', 'Math Task'],
-      ['memory', 'Memory Game'], ['hourly', 'Hourly Bonus'],
-      ['social', 'Social Tasks'], ['video', 'Watch Videos'], ['proof', 'Proof Tasks'],
-      ['visit', 'Website Visit'], ['article', 'Read Articles'],
-      ['share', 'Share Task'], ['gift', 'Gift Shop'],
-      ['captcha', 'Captcha'], ['word', 'Word Game'],
-      ['truefalse', 'True / False'], ['picture', 'Picture Quiz'],
-      ['typing', 'Typing'], ['search', 'Search Task'],
-      ['puzzle', 'Daily Puzzle'], ['poll', 'Poll / Vote']];
-    return '<div class="chips">' + tabs.map(function (t) {
-      return '<button class="chip' + (earnTab === t[0] ? ' active' : '') + '" data-action="earn-tab" data-tab="' + t[0] + '">' + t[1] + '</button>';
-    }).join('') + '</div>';
+  var EARN_CATEGORIES = [
+    ['quiz', 'Quiz', 'quiz'], ['ad', 'Watch Ads', 'ad'], ['youtube', 'YouTube', 'youtube'],
+    ['spin', 'Spin', 'spin'], ['scratch', 'Scratch Card', 'gift'],
+    ['mystery', 'Mystery Box', 'gift'], ['math', 'Math Task', 'math'],
+    ['memory', 'Memory Game', 'memory'], ['hourly', 'Hourly Bonus', 'clock'],
+    ['social', 'Social Tasks', 'social'], ['video', 'Watch Videos', 'video'],
+    ['proof', 'Proof Tasks', 'camera'], ['visit', 'Website Visit', 'globe'],
+    ['article', 'Read Articles', 'book'], ['share', 'Share Task', 'social'],
+    ['gift', 'Gift Shop', 'gift'], ['captcha', 'Captcha', 'captcha'],
+    ['word', 'Word Game', 'word'], ['truefalse', 'True / False', 'truefalse'],
+    ['picture', 'Picture Quiz', 'picture'], ['typing', 'Typing', 'typing'],
+    ['search', 'Search Task', 'search'], ['puzzle', 'Daily Puzzle', 'puzzle'],
+    ['poll', 'Poll / Vote', 'poll']
+  ];
+  function earnCategoryBar() {
+    var current = EARN_CATEGORIES.filter(function (t) { return t[0] === earnTab; })[0] ||
+      EARN_CATEGORIES[0];
+    var menu = '';
+    if (earnMenuOpen) {
+      menu = '<div class="earn-menu" role="menu" aria-label="All task categories">' +
+        EARN_CATEGORIES.map(function (t) {
+          return '<button class="earn-menu-item' + (earnTab === t[0] ? ' active' : '') +
+            '" role="menuitem" data-action="earn-tab" data-tab="' + t[0] + '">' +
+            '<span class="ic">' + ICONS[t[2]] + '</span>' +
+            '<span class="earn-menu-label">' + t[1] + '</span>' +
+            '<img class="earn-menu-logo" src="logo-192.png" alt="">' +
+            (earnTab === t[0] ? '<span class="earn-menu-check">' + ICONS.check + '</span>' : '') +
+            '</button>';
+        }).join('') + '</div>';
+    }
+    return '<div class="earn-bar-wrap"><div class="earn-bar">' +
+      '<span class="ic">' + ICONS[current[2]] + '</span>' +
+      '<span class="earn-bar-title">' + current[1] + '</span>' +
+      '<span class="earn-bar-hint">All tasks</span>' +
+      '<button class="earn-dots-btn" data-action="earn-menu" aria-haspopup="menu" ' +
+      'aria-expanded="' + (earnMenuOpen ? 'true' : 'false') + '" ' +
+      'aria-label="Open all task categories" title="All task categories">' +
+      ICONS.dots + '</button></div>' + menu + '</div>';
   }
   function earnView() {
     var body = '';
@@ -1210,7 +1213,7 @@
     else if (earnTab === 'search') body = taskListView('search');
     else if (earnTab === 'puzzle') body = puzzleView();
     else if (earnTab === 'poll') body = pollView();
-    return '<h2 style="margin:2px 2px 12px">Earn</h2>' + capLine() + earnChips() + body;
+    return '<h2 style="margin:2px 2px 12px">Earn</h2>' + capLine() + earnCategoryBar() + body;
   }
 
 
@@ -1541,11 +1544,11 @@
     }).join(', ') + ')';
     var labels = C.SPIN_SEGMENTS.map(function (seg, i) {
       var angle = i * 45;
-      return '<span class="wheel-label" style="transform:rotate(' + angle + 'deg) translate(58px,-50%) rotate(90deg)">' +
-        (seg.prize === 0 ? '0' : '৳' + seg.prize) + '</span>';
+      return '<span class="wheel-label" style="transform:rotate(' + angle + 'deg) translate(var(--wheel-label-r,64px),-50%) rotate(90deg)">' +
+        '৳' + seg.prize + '</span>';
     }).join('');
     return '<div class="card center task-card-head"><img class="task-logo-badge" src="logo-192.png" alt=""><h2>Spin</h2>' +
-      '<p class="muted">Every day ' + spinLimit + ' free spins. You have <b>' + left + ' left</b> today. Top prize ' + money(10) + '.</p>' +
+      '<p class="muted">Every day ' + spinLimit + ' free spins — every spin wins <b>' + money(1) + ' to ' + money(10) + '</b>. You have <b>' + left + ' left</b> today.</p>' +
       '<div class="wheel-wrap"><div class="wheel-pointer"></div>' +
       '<div id="wheel" style="background:' + gradient + ';transform:rotate(' + spinRotation + 'deg)">' + labels + '</div>' +
       '<div class="wheel-center">BD<br>INCOME</div></div>' +
@@ -1652,6 +1655,15 @@
       : '<p class="badge gold">Today\'s memory game is finished — come back tomorrow</p>') + '</div>';
   }
 
+  function keepEarningCard(exceptTab) {
+    var picks = [['quiz', 'Play quiz'], ['spin', 'Spin & win'], ['puzzle', 'Daily puzzle'],
+      ['captcha', 'Captcha task']].filter(function (p) { return p[0] !== exceptTab; }).slice(0, 3);
+    return '<div class="card"><h3>Keep earning</h3>' +
+      '<p class="muted small">While you wait, finish another task:</p><div class="row">' +
+      picks.map(function (p) {
+        return '<button class="btn plain small-btn" data-action="earn-tab" data-tab="' + p[0] + '">' + p[1] + '</button>';
+      }).join('') + '</div></div>';
+  }
   function hourlyInfo() {
     if (S.hourly) return S.hourly;
     var s = S.settings;
@@ -1679,7 +1691,7 @@
     return '<div class="card center task-card-head"><img class="task-logo-badge" src="logo-192.png" alt=""><h2>Hourly bonus</h2>' +
       '<p class="muted">Once every hour, a free bonus of <b>' + money(h.reward) + '</b>. ' +
       'Up to ' + h.limit + ' times a day — you have claimed ' + h.claimedToday + ' today, with <b>' + left + ' left</b>.</p>' +
-      body + '</div>';
+      body + '</div>' + keepEarningCard('hourly');
   }
 
   function ticketStatusBadge(status) {
@@ -2247,7 +2259,7 @@
     var html = '<h2 style="margin:2px 2px 12px">Wallet</h2>' +
       '<div class="card wallet-card"><div class="label">Current balance</div>' +
       '<div class="amount">' + money(u.balance) + '</div>' +
-      '<div class="wallet-stats"><div><div class="n">' + money(u.totalEarned) + '</div><div class="t">Total earned</div></div>' +
+      '<div class="wallet-stats wallet-stats-2"><div><div class="n">' + money(u.totalEarned) + '</div><div class="t">Total earned</div></div>' +
       '<div><div class="n">' + money(u.totalWithdrawn) + '</div><div class="t">Total withdrawn</div></div></div></div>';
     var wdMin = S.minWithdrawForUser == null ? s.minWithdraw : S.minWithdrawForUser;
     html += '<div class="card"><h3>Withdraw money</h3>' +
@@ -2290,7 +2302,7 @@
     var pendingAmount = pending.reduce(function (sum, r) { return sum + r.amount; }, 0);
     var html = '<h2 style="margin:2px 2px 12px">Earn by referring</h2>' +
       '<div class="card center"><p class="muted" style="margin-top:0">When a friend opens an account with your code, joins Telegram<br>' +
-      'and finishes their first earning task, <b style="font-size:20px;color:var(--green-dark)">' + money(s.referralBonus) + '</b><br>' +
+      'and finishes their first earning task, <b style="font-size:20px;color:var(--green-ink)">' + money(s.referralBonus) + '</b><br>' +
       'will be added to your balance. Until then, the bonus stays pending.</p>' +
       '<div class="refer-code">' + esc(S.user.referralCode) + '</div>' +
       '<p><button class="btn plain small-btn" data-action="copy" data-text="' + esc(S.user.referralCode) + '">' + ICONS.copy + ' Copy code</button></p>' +
@@ -2322,6 +2334,22 @@
     return html;
   }
 
+  function pushProfileRow() {
+    var note, btn = '';
+    if (!pushSupported()) {
+      note = 'Not available in this app — open boxnogor.xyz in Chrome to turn it on.';
+    } else if (typeof Notification !== 'undefined' && Notification.permission === 'denied') {
+      note = 'Blocked — allow notifications for this site in your browser settings.';
+    } else if (S.pushSubscribed) {
+      note = 'On — admin updates reach this phone.';
+      btn = '<button class="btn plain small-btn" data-action="push-disable">Turn off</button>';
+    } else {
+      note = 'Get payment and new-task updates on your phone.';
+      btn = '<button class="btn gold small-btn" data-action="push-enable">' + ICONS.bell + ' Enable</button>';
+    }
+    return '<div class="list-row"><div class="grow"><div class="title">Push notifications</div>' +
+      '<div class="small muted">' + note + '</div></div>' + btn + '</div>';
+  }
   function profileView() {
     var u = S.user;
     return '<h2 style="margin:2px 2px 12px">Profile</h2><div class="card">' +
@@ -2343,16 +2371,7 @@
       '<div class="list-row"><div class="grow"><div class="title">Referral code</div></div><b>' + esc(u.referralCode) + '</b></div>' +
       '<div class="list-row"><div class="grow"><div class="title">Telegram join</div></div>' +
         (u.telegramJoined ? '<span class="badge green">Joined</span>' : '<span class="badge red">Not joined</span>') + '</div>' +
-      (pushPublicKey()
-        ? '<div class="list-row"><div class="grow"><div class="title">Push notifications</div>' +
-          '<div class="small muted">' + (S.pushSubscribed
-            ? 'Admin updates reach this phone'
-            : 'Get payment and new-task updates on your phone') + '</div></div>' +
-          (S.pushSubscribed
-            ? '<button class="btn plain small-btn" data-action="push-disable">Turn off</button>'
-            : '<button class="btn gold small-btn" data-action="push-enable">' + ICONS.bell + ' Enable</button>') +
-          '</div>'
-        : '') +
+      (pushPublicKey() ? pushProfileRow() : '') +
       '<div class="list-row"><div class="grow"><div class="title">Date of birth</div>' +
         '<div class="small muted">' + (S.birthday && S.birthday.dateOfBirth
           ? 'Set — birthday bonus ' + money(S.birthday.bonus) + ' every year'
@@ -2360,7 +2379,7 @@
         '</div></div>' +
         (S.birthday && S.birthday.dateOfBirth
           ? '<span class="badge green">' + esc(S.birthday.dateOfBirth) + '</span>'
-          : '<form data-form="dob" class="copy-row"><input type="date" name="dob" required>' +
+          : '<form data-form="dob" class="copy-row"><input type="date" name="dob" required aria-label="Date of birth">' +
             '<button class="btn gold small-btn" type="submit">Save</button></form>') +
         '</div>' +
       '<div class="list-row"><div class="grow"><div class="title">Dark mode</div>' +
@@ -3443,9 +3462,7 @@
       if (wheel) wheel.style.transform = 'rotate(' + spinRotation + 'deg)';
       setTimeout(function () {
         spinBusy = false;
-        spinResult = res.prize > 0
-          ? 'Congratulations! ' + money(res.prize) + ' has been added to your balance.'
-          : 'No prize this time. Try again!';
+        spinResult = 'Congratulations! ' + money(res.prize) + ' has been added to your balance.';
         refreshAndRender();
       }, 4400);
     };
@@ -3736,17 +3753,27 @@
 
   document.addEventListener('click', function (ev) {
     var el = ev.target.closest('[data-action]');
-    if (!el) return;
+    if (!el) {
+      if (earnMenuOpen && !ev.target.closest('.earn-bar-wrap')) {
+        earnMenuOpen = false; render();
+      }
+      return;
+    }
     var action = el.getAttribute('data-action');
-    if (action === 'go') {
+    if (action === 'earn-menu') {
+      earnMenuOpen = !earnMenuOpen; render();
+    } else if (action === 'go') {
+      earnMenuOpen = false;
       ev.preventDefault();
       if (location.hash.indexOf('#admin') === 0) { history.pushState(null, '', location.pathname + location.search); }
       view = el.getAttribute('data-view') || 'home';
       quizSession = null; render(); window.scrollTo(0, 0);
     } else if (action === 'go-earn') {
-      view = 'earn'; earnTab = el.getAttribute('data-tab'); render(); window.scrollTo(0, 0);
+      view = 'earn'; earnTab = el.getAttribute('data-tab'); earnMenuOpen = false;
+      render(); window.scrollTo(0, 0);
     } else if (action === 'earn-tab') {
-      earnTab = el.getAttribute('data-tab'); quizSession = null; spinResult = '';
+      earnTab = el.getAttribute('data-tab'); earnMenuOpen = false;
+      quizSession = null; spinResult = '';
       scratchResult = null; mysteryResult = null; mathSession = null;
       clearTimeout(memoryTimer); memorySession = null; render();
     } else if (action === 'theme-toggle') toggleTheme(); else if (action === 'auth-tab') {
@@ -4223,6 +4250,12 @@
         planDurationDays: Number(get('planDurationDays')),
         planPaymentNumber: get('planPaymentNumber'),
         planPaymentMethod: get('planPaymentMethod'),
+        dailyEarningCap: Number(get('dailyEarningCap')),
+        withdrawMinAccountDays: Number(get('withdrawMinAccountDays')),
+        withdrawMinReferrals: Number(get('withdrawMinReferrals')),
+        withdrawCooldownDays: Number(get('withdrawCooldownDays')),
+        taskCooldownSeconds: Number(get('taskCooldownSeconds')),
+        quizWrongLimit: Number(get('quizWrongLimit')),
         referralCommission2Percent: Number(get('referralCommission2Percent')),
         luckyDrawPrize: Number(get('luckyDrawPrize')),
         mysteryDailyLimit: Number(get('mysteryDailyLimit')),
@@ -4550,6 +4583,9 @@
     } else done();
   });
 
+  document.addEventListener('keydown', function (ev) {
+    if (ev.key === 'Escape' && earnMenuOpen) { earnMenuOpen = false; render(); }
+  });
   document.addEventListener('change', function (ev) {
     if (ev.target && ev.target.id === 'wdMethod') {
       var wrap = document.getElementById('wdOperatorWrap');

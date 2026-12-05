@@ -8,10 +8,12 @@
   var ADMIN_DEFAULT_HASH = '1151949572dedf6dcecae83642ec5c14c4adffe95ffa08e7ecbe313bd67d1867'; // sha256("BdIncome@2026")
   var TELEGRAM_DEFAULT = 'https://t.me/onlineincomefreetipsallonlineincomefreetipsall';
 
+  // Spin wheel: every segment pays — minimum prize 1 TK, top prize 10 TK.
+  // Weights total 100 (1 TK: 58%, 2 TK: 24%, 3 TK: 10%, 5 TK: 5%, 10 TK: 3%).
   var SPIN_SEGMENTS = [
-    { prize: 0, weight: 18 }, { prize: 1, weight: 20 }, { prize: 2, weight: 15 },
-    { prize: 0, weight: 12 }, { prize: 1, weight: 12 }, { prize: 3, weight: 10 },
-    { prize: 5, weight: 8 }, { prize: 10, weight: 5 }
+    { prize: 1, weight: 20 }, { prize: 2, weight: 14 }, { prize: 1, weight: 20 },
+    { prize: 3, weight: 10 }, { prize: 1, weight: 18 }, { prize: 5, weight: 5 },
+    { prize: 2, weight: 10 }, { prize: 10, weight: 3 }
   ];
 
 
@@ -1405,7 +1407,7 @@
     var prize = SPIN_SEGMENTS[idx].prize;
     var capErr = capError(db, userId, prize, now); if (capErr) return fail(capErr);
     addClaim(db, userId, 'spin', null, prize, now);
-    if (prize > 0) addLedger(db, g.user, 'spin', prize, 'Spin reward', now);
+    addLedger(db, g.user, 'spin', prize, 'Spin reward', now); // prize is always >= 1
     maybePayReferral(db, g.user, now);
     maybeWelcome(db, g.user, now); maybeBirthday(db, g.user, now);
     return ok({ prize: prize, segmentIndex: idx, balance: g.user.balance, spinsLeft: spinLimit - today.length - 1 });
