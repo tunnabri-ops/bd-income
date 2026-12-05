@@ -41,10 +41,28 @@
     });
   }
   function money(n) { return '৳ ' + (Math.round((Number(n) || 0) * 100) / 100).toLocaleString('en-IN'); }
+  function plural(n, word) {
+    var num = Number(n) || 0;
+    if (num === 1) return num + ' ' + word;
+    var irregular = { box: 'boxes', quiz: 'quizzes', person: 'people',
+      search: 'searches' };
+    var parts = String(word).split(' ');
+    var last = parts[parts.length - 1];
+    parts[parts.length - 1] = irregular[last] || (last + 's');
+    return num + ' ' + parts.join(' ');
+  }
+  function localDateTimeValue(iso) {
+    var d = new Date(iso);
+    if (isNaN(d)) return '';
+    var pad = function (n) { return (n < 10 ? '0' : '') + n; };
+    return d.getFullYear() + '-' + pad(d.getMonth() + 1) + '-' +
+      pad(d.getDate()) + 'T' + pad(d.getHours()) + ':' +
+      pad(d.getMinutes());
+  }
   function fmtDate(iso) {
     if (!iso) return '';
     try {
-      return new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit' });
+      return new Date(iso).toLocaleString('en-GB', { day: 'numeric', month: 'short', year: 'numeric', hour: 'numeric', minute: '2-digit', hour12: true });
     } catch (e) { return String(iso).slice(0, 16); }
   }
   function sha256(text) {
@@ -53,10 +71,43 @@
     });
   }
   var toastTimer = null;
+  var inFlight = {};
+  function guard(key) {
+    if (inFlight[key]) return false;
+    inFlight[key] = true; return true;
+  }
+  function unguard(key) { delete inFlight[key]; }
   function toast(msg) {
-    var t = $('#toast'); t.textContent = msg; t.classList.add('show');
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(function () { t.classList.remove('show'); }, 3400);
+    var old = $('#toast');
+    if (old) old.remove();
+    var t = document.createElement('div');
+    t.id = 'toast'; t.setAttribute('role', 'status');
+    t.textContent = msg;
+    document.body.appendChild(t);
+    // Force reflow so the show transition runs on the new element.
+    void t.offsetWidth;
+    t.classList.add('show');
+    toastTimer = setTimeout(function () {
+      t.classList.remove('show');
+      setTimeout(function () { if (t.parentNode) t.remove(); }, 300);
+    }, 3400);
+  }
+  /* Optimistic balance: apply a claim result to the topbar at once,
+     before the slower full state refresh replaces S. A numeric
+     res.balance/newBalance wins; otherwise add the reward delta. */
+  function applyResultBalance(res, delta) {
+    if (!S || !S.user) return;
+    var bal = res && (res.balance !== undefined ? res.balance
+      : res.newBalance);
+    if (bal !== undefined && bal !== null && !isNaN(Number(bal))) {
+      S.user.balance = Number(bal);
+    } else if (delta !== undefined && delta !== null &&
+        !isNaN(Number(delta))) {
+      S.user.balance = Math.round(
+        ((Number(S.user.balance) || 0) + Number(delta)) * 100) / 100;
+    } else return;
+    renderTopbar();
   }
   function icon(paths) {
     return '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' + paths + '</svg>';
@@ -137,11 +188,13 @@
   var authTab = 'login';
   var authError = '', authNotice = '';
   var quizSession = null;     // {queue:[ids], index, answered, correctCount, earned, deadline, picked}
-  var quizTimer = null;
+  var quizTimer = null, quizAdvanceTimer = null;
   var taskRuns = {};          // taskId -> {startedAt, sessionId, kind}
   var countdownTimer = null;
   var spinRotation = 0, spinBusy = false, spinResult = '';
   var scratchBusy = false, scratchResult = null; // {prize}
+  var scratchRevealed = false, scratchRevealOnReady = false;
+  var dbConnected = null; // null=unknown/connecting, true/false (Supabase)
   var mysteryBusy = false, mysteryResult = null; // {prize}
   var mathSession = null;    // {challengeId, question, result}
   var memorySession = null;  // {challengeId, sequence, phase, entered, result}
@@ -151,6 +204,7 @@
   var adminQuizFilter = 'all'; // all | easy | medium | hard
   var editingPromoId = null, editingProofId = null;
   var selectedPlan = null; // plan id chosen on the plans page
+  var selectedPayMethod = null; // 'bKash' | 'Nagad' chosen in plan payment
   var editingArticleId = null, editingGiftId = null;
   var articleSession = null; // {sessionId, article, startedAt, result}
   var shareRun = null; // {startedAt, sessionId}
@@ -226,6 +280,7 @@
           var refUser = C.findUser(db, r.referredId);
           return Object.assign({}, r, {
             referredName: r.referredName || (refUser ? refUser.name : 'New user'),
+            referredPlan: refUser && C.userPlanId ? C.userPlanId(db, refUser) : 'free',
             commissionEarned: C.round2(db.ledger.filter(function (l) {
               return l.userId === me.id && l.type === 'commission' && l.referredId === r.referredId;
             }).reduce(function (sum, l) { return sum + l.amount; }, 0))
@@ -368,14 +423,62 @@
     h['Authorization'] = 'Bearer ' + ((withAuth && s && s.access_token) || CFG.SUPABASE_ANON_KEY);
     return h;
   }
-  function sbFetch(path, options) {
-    return fetch(CFG.SUPABASE_URL.replace(/\/$/, '') + path, options).then(function (res) {
+  var sbRefreshing = null;
+  function sbRefreshSession() {
+    var sess = sbSession();
+    if (!sess || !sess.refresh_token) {
+      return Promise.reject(new Error('Session expired. Please log in again.'));
+    }
+    if (sbRefreshing) return sbRefreshing;
+    sbRefreshing = fetch(CFG.SUPABASE_URL.replace(/\/$/, '') +
+      '/auth/v1/token?grant_type=refresh_token', {
+      method: 'POST',
+      headers: { 'apikey': CFG.SUPABASE_ANON_KEY,
+        'Content-Type': 'application/json' },
+      body: JSON.stringify({ refresh_token: sess.refresh_token })
+    }).then(function (res) {
+      return res.text().then(function (text) {
+        var data = null;
+        try { data = text ? JSON.parse(text) : null; } catch (e) { /* keep null */ }
+        if (!res.ok || !data || !data.access_token) {
+          localStorage.removeItem(SB_SESSION_KEY);
+          throw new Error('Session expired. Please log in again.');
+        }
+        localStorage.setItem(SB_SESSION_KEY, JSON.stringify(data));
+        return data;
+      });
+    }).then(function (d) { sbRefreshing = null; return d; },
+      function (e) { sbRefreshing = null; throw e; });
+    return sbRefreshing;
+  }
+  function sbFetch(path, options, retried) {
+    var sess = sbSession();
+    if (!retried && sess && sess.refresh_token && sess.expires_at &&
+        path.indexOf('/auth/v1/') !== 0 &&
+        sess.expires_at * 1000 - Date.now() < 60000) {
+      return sbRefreshSession().then(function () {
+        return sbFetch(path,
+          Object.assign({}, options, { headers: sbHeaders(true) }), true);
+      });
+    }
+    return fetch(CFG.SUPABASE_URL.replace(/\/$/, '') + path, options)
+      .then(function (res) {
       return res.text().then(function (text) {
         var data = null;
         try { data = text ? JSON.parse(text) : null; } catch (e) { /* keep null */ }
         if (!res.ok) {
-          var msg = (data && (data.message || data.msg || data.error_description || data.hint)) || ('Server error (' + res.status + ')');
-          throw new Error(msg);
+          if (res.status === 401 && !retried && sbSession() &&
+              path.indexOf('/auth/v1/') !== 0) {
+            return sbRefreshSession().then(function () {
+              return sbFetch(path,
+                Object.assign({}, options, { headers: sbHeaders(true) }), true);
+            });
+          }
+          var msg = (data && (data.message || data.msg ||
+            data.error_description || data.hint)) ||
+            ('Server error (' + res.status + ')');
+          var err = new Error(msg); err.status = res.status;
+          throw err;
         }
         return data;
       });
@@ -453,6 +556,8 @@
       // works on the login screen. Fail soft to the built-in default
       // if the v9 migration has not been applied yet.
       return sbRpc('bd_public_ticker', {}).then(function (ticker) {
+        dbConnected = true;
+        if (/^Could not connect to the database/.test(authError)) authError = '';
         if (ticker && typeof ticker === 'object') {
           if (ticker.tickerEnabled !== undefined) {
             S.settings.tickerEnabled = ticker.tickerEnabled;
@@ -464,10 +569,17 @@
             S.settings.tickerSpeed = ticker.tickerSpeed;
           }
         }
-      }).catch(function () { /* keep default ticker */ });
+      }).catch(function (err) {
+        // Truly disconnected: pill and banner must agree.
+        dbConnected = false;
+        authError = 'Could not connect to the database: ' +
+          (err && err.message ? err.message : 'network error');
+      });
     }
     var loadState = function () {
       return sbRpc('bd_my_state', {}).then(function (state) {
+        dbConnected = true;
+        if (/^Could not connect to the database/.test(authError)) authError = '';
         S = normalizeState(state);
       });
     };
@@ -502,7 +614,17 @@
         return sbRpc('bd_admin_state', {}).then(function (admin) { S.admin = admin; });
       }
     }).catch(function (err) {
-      if (/JWT|token|401/i.test(err.message)) { localStorage.removeItem(SB_SESSION_KEY); }
+      if (err.status === 401 ||
+          /JWT|token|401|Session expired/i.test(err.message)) {
+        // Session loss is not a database outage: the server answered,
+        // so clear any stale DB banner instead of contradicting the pill.
+        localStorage.removeItem(SB_SESSION_KEY);
+        S = emptyState();
+        dbConnected = true;
+        authError = ''; authNotice = '';
+      } else {
+        dbConnected = false;
+      }
       throw err;
     });
   }
@@ -513,7 +635,15 @@
   }
   function refreshAndRender() {
     return refresh().then(function () { render(); syncPushSubscription(); })
-      .catch(function (err) { toast(err.message); render(); });
+      .catch(function (err) {
+        if (SUPABASE_MODE && !(S && S.user)) {
+          // Banner only when truly disconnected; never beside a
+          // "Database connected" pill.
+          authError = dbConnected === false
+            ? 'Could not connect to the database: ' + err.message : '';
+        }
+        toast(err.message); render();
+      });
   }
 
   /* ---------------- shared view bits ---------------- */
@@ -641,10 +771,19 @@
       if (perm !== 'granted') { toast('Notification permission was not given.'); render(); return null; }
       return navigator.serviceWorker.ready.then(function (reg) {
         return reg.pushManager.getSubscription().then(function (existing) {
-          return existing || reg.pushManager.subscribe({
-            userVisibleOnly: true,
-            applicationServerKey: urlBase64ToUint8Array(pushPublicKey())
-          });
+          var want = urlBase64ToUint8Array(pushPublicKey());
+          var have = existing && existing.options &&
+            existing.options.applicationServerKey;
+          var same = have && have.byteLength === want.byteLength &&
+            new Uint8Array(have).every(function (b, i) {
+              return b === want[i];
+            });
+          if (existing && same) return existing;
+          var sub = function () {
+            return reg.pushManager.subscribe({
+              userVisibleOnly: true, applicationServerKey: want });
+          };
+          return existing ? existing.unsubscribe().then(sub) : sub();
         });
       }).then(function (sub) {
         return savePushSubscription(sub).then(function () {
@@ -683,14 +822,16 @@
     if (!S.user || !pushPublicKey() || !pushSupported()) return;
     if (Notification.permission !== 'granted') return;
     if (pushSyncedFor === S.user.id) return;
-    pushSyncedFor = S.user.id;
+    var uid = S.user.id;
     navigator.serviceWorker.ready.then(function (reg) {
       return reg.pushManager.getSubscription();
     }).then(function (sub) {
-      if (sub) return savePushSubscription(sub).then(function () {
+      if (!sub) { pushSyncedFor = uid; return null; }
+      return savePushSubscription(sub).then(function () {
+        pushSyncedFor = uid;
         if (!S.pushSubscribed) { S.pushSubscribed = true; render(); }
       });
-    }).catch(function () { /* push sync is best-effort */ });
+    }).catch(function () { /* retry on next refresh */ });
   }
   function apkDownloadCard() {
     if (isInApk()) {
@@ -708,9 +849,12 @@
       '</div></div>';
   }
   function modePill() {
-    return SUPABASE_MODE
-      ? '<span class="mode-pill">Database connected</span>'
-      : '<span class="mode-pill local" title="Data stays in this browser">Local preview mode</span>';
+    if (!SUPABASE_MODE) {
+      return '<span class="mode-pill local" title="Data stays in this browser">Local preview mode</span>';
+    }
+    if (dbConnected === true) return '<span class="mode-pill">Database connected</span>';
+    if (dbConnected === false) return '<span class="mode-pill offline">Database offline</span>';
+    return '<span class="mode-pill local">Connecting…</span>';
   }
   function tickerHtml() {
     var settings = (S && S.settings) || {};
@@ -740,8 +884,15 @@
       '<div class="ticker-half" aria-hidden="true">' + half + '</div>' +
       '</div></div></div>';
   }
+  var lastTopbarKey = null;
   function renderTopbar() {
     var isAdmin = location.hash.indexOf('#admin') === 0;
+    var topKey = [isAdmin, currentTheme(), S && S.user ? S.user.id : '',
+      S && S.user ? S.user.balance : '', S ? S.unreadNotifications : '', dbConnected,
+      S && S.user && currentPlan() ? currentPlan().plan : '',
+      tickerHtml()].join('|');
+    if (topKey === lastTopbarKey && $('#topbar').innerHTML) return;
+    lastTopbarKey = topKey;
     $('#topbar').innerHTML =
       '<div class="topbar-inner">' +
         '<a class="brand" href="#" data-action="go" data-view="home">' +
@@ -757,8 +908,11 @@
             (S.unreadNotifications > 0
               ? '<span class="bell-badge">' + (S.unreadNotifications > 99 ? '99+' : S.unreadNotifications) + '</span>' : '') +
             '</button>' : '') + modePill() +
+        (S && S.user && !isAdmin && currentPlan()
+          ? '<span class="header-plan-badge">' + planChip(currentPlan().plan) + '</span>' : '') +
         (S && S.user && !isAdmin
-          ? '<span class="balance-pill">' + ICONS.wallet + money(S.user.balance) + '</span>' : '') +
+          ? '<span class="balance-pill ' + planThemeClass(currentPlan() && currentPlan().plan) +
+            '">' + ICONS.wallet + money(S.user.balance) + '</span>' : '') +
       '</div>' + (isAdmin ? '' : tickerHtml());
   }
   function renderBottomNav() {
@@ -854,7 +1008,10 @@
 
   /* ---------------- home ---------------- */
   function earnTile(tab, iconHtml, goldBg, title, desc, leftText) {
-    return '<button class="earn-tile" style="padding-right:44px" data-action="go-earn" data-tab="' + tab + '"><img class="task-logo-badge" src="logo-192.png" alt="">' +
+    var cur = currentPlan();
+    return '<button class="earn-tile ' + planThemeClass(cur && cur.plan) +
+      '" style="padding-right:44px" data-action="go-earn" data-tab="' + tab + '"><img class="task-logo-badge" src="logo-192.png" alt="">' +
+      (cur ? '<span class="earn-plan-badge">' + planChip(cur.plan) + '</span>' : '') +
       '<span class="ic' + (goldBg ? ' gold-bg' : '') + '">' + iconHtml + '</span>' +
       '<span class="t">' + title + '</span><br><span class="d">' + desc + '</span>' +
       (leftText ? '<br><span class="left">' + leftText + '</span>' : '') + '</button>';
@@ -881,7 +1038,7 @@
     }
     return '<div class="card"><div class="row"><span class="ic">' + ICONS.calendar + '</span>' +
       '<div class="grow"><h3 style="margin:0">Daily check-in</h3>' +
-      '<div class="small muted">Streak <b>' + ci.streak + ' days</b> • Every day ' + money(s.checkinReward) +
+      '<div class="small muted">Streak <b>' + plural(ci.streak, 'day') + '</b> • Every day ' + money(s.checkinReward) +
       ', plus an extra ' + money(s.checkinStreakBonus) + ' for a 7-day streak</div></div>' +
       (ci.checkedToday ? '<span class="badge green">Done today</span>'
         : '<button class="btn gold small-btn" data-action="checkin">Check in</button>') +
@@ -904,7 +1061,7 @@
     var rows = (c.standings || []).length ? c.standings.map(function (r) {
       return '<div class="list-row"><span class="rank">' + r.rank + '</span>' +
         '<div class="grow"><div class="title">' + esc(r.name) + '</div></div>' +
-        '<b>' + r.points + ' points</b>' +
+        '<b>' + plural(r.points, 'point') + '</b>' +
         (r.rank <= 3 ? '<span class="badge gold">' + money(prizes[r.rank - 1]) + '</span>' : '') +
         '</div>';
     }).join('') : '<p class="muted small">No one has answered correctly this week yet — be the first!</p>';
@@ -912,13 +1069,13 @@
       ? '<hr class="sep"><h4>Last week winners</h4>' + c.previousWinners.map(function (w) {
           return '<div class="list-row"><span class="rank">' + w.rank + '</span>' +
             '<div class="grow"><div class="title">' + esc(w.name) + '</div>' +
-            '<div class="small muted">' + w.points + ' points</div></div>' +
+            '<div class="small muted">' + plural(w.points, 'point') + '</div></div>' +
             '<b>' + money(w.amount) + '</b></div>';
         }).join('')
       : '';
     return '<div class="card" style="position:relative;padding-right:44px"><img class="card-logo-badge" src="logo-192.png" alt=""><div class="row"><span class="ic gold-bg">' + ICONS.trophy + '</span>' +
       '<div class="grow"><h3 style="margin:0">Weekly quiz contest</h3>' +
-      '<div class="small muted">Mon–Sun (Dhaka time) • Correct answer = 1 point • ' +
+      '<div class="small muted">Mon–Sun (Dhaka time) • Correct answer = ' + plural(1, 'point') + ' • ' +
       '1st ' + money(prizes[0]) + ', 2nd ' + money(prizes[1]) + ', 3rd ' + money(prizes[2]) + '</div></div></div>' +
       '<p class="small" style="margin:10px 0 4px">Your points: <b>' + (c.myPoints || 0) + '</b>' +
       (c.myRank ? ' • Rank: <b>' + c.myRank + '</b>' : '') + '</p>' + rows + prev +
@@ -932,16 +1089,18 @@
       if (!list.length) return '<p class="muted small">No one is here this week yet — be the first!</p>';
       return list.map(function (r, i) {
         return '<div class="list-row"><span class="rank">' + (i + 1) + '</span>' +
-          '<div class="grow"><div class="title">' + esc(r.name) + '</div></div>' +
-          '<b>' + (key === 'amount' ? money(r.amount) : r.count + suffix) + '</b></div>';
+          '<div class="grow"><div class="title">' + esc(r.name) + ' ' +
+          planChip(r.plan) + '</div></div>' +
+          '<b>' + (key === 'amount' ? money(r.amount) : plural(r.count, suffix)) + '</b></div>';
       }).join('');
     }
     return '<div class="card"><div class="row"><span class="ic gold-bg">' + ICONS.trophy + '</span>' +
       '<div class="grow"><h3 style="margin:0">Weekly leaderboard</h3>' +
-      '<div class="small muted">Counted from Monday to Sunday</div></div></div>' +
+      '<div class="small muted">Monday to Sunday • Top earners count task earnings only ' +
+      '(welcome, birthday and admin adjustments are not counted)</div></div></div>' +
       '<div class="lb-grid"><div><h4>Top earners</h4>' + rows(lb.earners, 'amount', '') +
       (lb.myEarnRank && lb.myEarnRank > 10 ? '<p class="small muted">Your rank: ' + lb.myEarnRank + '</p>' : '') +
-      '</div><div><h4>Top referrers</h4>' + rows(lb.referrers, 'count', ' people') +
+      '</div><div><h4>Top referrers</h4>' + rows(lb.referrers, 'count', 'person') +
       (lb.myReferRank && lb.myReferRank > 10 ? '<p class="small muted">Your rank: ' + lb.myReferRank + '</p>' : '') +
       '</div></div></div>';
   }
@@ -965,17 +1124,17 @@
     if (d.previousWinner) {
       prev = '<hr class="sep"><p class="small" style="margin:0">Last week winner: <b>' +
         esc(d.previousWinner.name) + '</b> — ' + money(d.previousWinner.amount) +
-        ' (' + d.previousWinner.tickets + '/' + d.previousWinner.totalTickets + ' tickets)</p>';
+        ' (' + d.previousWinner.tickets + '/' + plural(d.previousWinner.totalTickets, 'ticket') + ')</p>';
     } else if (d.previousTotalTickets > 0) {
       prev = '<hr class="sep"><p class="small muted" style="margin:0">Last week draw will happen soon — ' +
-        d.previousParticipants + ' people took part, with ' + d.previousTotalTickets + ' tickets in total.</p>';
+        plural(d.previousParticipants, 'person') + ' took part, with ' + plural(d.previousTotalTickets, 'ticket') + ' in total.</p>';
     }
     return '<div class="card" style="position:relative;padding-right:44px"><img class="card-logo-badge" src="logo-192.png" alt=""><div class="row"><span class="ic gold-bg">' + ICONS.ticket + '</span>' +
       '<div class="grow"><h3 style="margin:0">Weekly lucky draw</h3>' +
       '<div class="small muted">Mon–Sun (Dhaka time) • Prize <b>' + money(d.prize) + '</b> (1 winner)</div></div>' +
-      '<span class="badge gold">My tickets: ' + d.myTickets + '</span></div>' +
+      '<span class="badge gold">My ' + plural(d.myTickets, 'ticket') + '</span></div>' +
       '<p class="small" style="margin:10px 0 0"><b>1 ticket</b> for the daily check-in, <b>1 ticket</b> for every 5 correct quiz answers. ' +
-      'This week there are <b>' + d.totalTickets + ' tickets</b> and <b>' + d.participants + ' participants</b>. ' +
+      'This week there are <b>' + plural(d.totalTickets, 'ticket') + '</b> and <b>' + plural(d.participants, 'participant') + '</b>. ' +
       'The more tickets you have, the higher your chance of winning.</p>' + prev + '</div>';
   }
   function promoCard() {
@@ -1036,19 +1195,44 @@
     var b = Math.max(0, Math.floor(Number(base)) || 0);
     return b ? Math.ceil(b * planLimitMultiplier()) : 0;
   }
+  // Plan visual identity: free green, plus silver/blue-grey, pro
+  // gold, premium purple, ultra black+gold (see styles.css).
+  function planThemeClass(planId) {
+    return 'plan-theme-' + (PLAN_DEFS.some(function (d) { return d.id === planId; })
+      ? planId : 'free');
+  }
+  function planChip(planId, suffix) {
+    if (!planId || planId === 'free') return '';
+    return '<span class="badge plan-chip ' + planThemeClass(planId) + '">' +
+      ICONS.crown + ' ' + planName(planId) + (suffix || '') + '</span>';
+  }
   function planBadge() {
     var cur = currentPlan();
-    if (!cur) return '';
-    return '<span class="badge gold">' + ICONS.crown + ' ' + planName(cur.plan) + ' plan</span>';
+    if (!cur) return '<span class="badge plan-chip plan-theme-free">Free plan</span>';
+    return planChip(cur.plan, ' plan');
+  }
+  function planPayNumbers() {
+    if (C.planPaymentNumbers) return C.planPaymentNumbers(S.settings);
+    var legacy = String(S.settings.planPaymentNumber || '').trim();
+    var m = S.settings.planPaymentMethod === 'Nagad' ? 'Nagad' : 'bKash';
+    var out = { bKash: '', Nagad: '' }; out[m] = legacy; return out;
+  }
+  function currentPlanText() {
+    var cur = currentPlan();
+    return cur
+      ? 'Current plan: ' + planName(cur.plan) +
+        ' — valid until ' + fmtDate(cur.expiresAt)
+      : 'Current plan: Free';
   }
   function planCard() {
     var cur = currentPlan();
     var pending = S.planInfo && S.planInfo.pendingOrder;
     var desc = cur
-      ? planName(cur.plan) + ' plan is active — valid until ' + fmtDate(cur.expiresAt) + '. You are getting an extra bonus on every earning.'
-      : 'Plus, Pro, Premium, Ultra — get an extra bonus on every earning with a plan.';
-    return '<div class="card plan-home-card" style="position:relative;padding-right:44px"><img class="card-logo-badge" src="logo-192.png" alt=""><div class="row">' +
-      '<span class="ic gold-bg">' + ICONS.crown + '</span>' +
+      ? currentPlanText() + '. You are getting an extra bonus on every earning.'
+      : 'Current plan: Free. Plus, Pro, Premium, Ultra — get an extra bonus on every earning with a plan.';
+    return '<div class="card plan-home-card ' + planThemeClass(cur && cur.plan) +
+      '" style="position:relative;padding-right:44px"><img class="card-logo-badge" src="logo-192.png" alt=""><div class="row">' +
+      '<span class="ic plan-ic">' + ICONS.crown + '</span>' +
       '<div class="grow"><h3 style="margin:0">Plan ' + planBadge() + '</h3>' +
       '<div class="small muted">' + desc + '</div>' +
       (pending ? '<div class="small"><span class="badge gold">' + planName(pending.plan) +
@@ -1065,26 +1249,39 @@
       '<div class="card"><p class="muted" style="margin:0">With an active plan, every earning task gets an ' +
       '<b>extra bonus</b> added separately to your balance, and your daily task limits grow ' +
       '(Plus x1.5, Pro x2, Premium x2.5, Ultra x3; quizzes ' + quizDailyLimitForPlan('free') +
-      ' free up to ' + quizDailyLimitForPlan('ultra') + ' on Ultra). Duration <b>' + days + ' days</b>.' +
-      (cur ? '<br>Your current plan: <b>' + planName(cur.plan) + '</b> — valid until ' +
-        fmtDate(cur.expiresAt) + '.' : '') + '</p>' +
+      ' free up to ' + quizDailyLimitForPlan('ultra') + ' on Ultra). Duration <b>' + plural(days, 'day') + '</b>.' +
+      '<br><b>' + currentPlanText() + '</b>' +
+      (cur ? '' : ' — upgrade below for a bonus on every earning.') + '</p>' +
       (pending ? '<p style="margin:10px 0 0"><span class="badge gold">' +
         planName(pending.plan) + ' plan order (' + money(pending.amount) +
         ') is awaiting verification — TrxID: ' + esc(pending.trxId) + '</span></p>' : '') +
       '</div><div class="plan-grid">';
+    html += '<div class="card plan-card plan-theme-free' + (!cur ? ' plan-current' : '') +
+      '" style="position:relative;padding-right:44px">' +
+      '<img class="card-logo-badge" src="logo-192.png" alt="">' +
+      '<div class="row"><span class="ic">' + ICONS.crown + '</span>' +
+      '<h3 style="margin:0" class="grow">Free</h3>' +
+      (!cur ? '<span class="badge green">Current plan</span>' : '') + '</div>' +
+      '<div class="plan-price">' + money(0) +
+      '<span class="plan-price-suffix">/forever</span></div>' +
+      '<p class="small muted" style="margin:4px 0 12px">No extra bonus<br>' +
+      '<b>' + plural(quizDailyLimitForPlan('free'), 'quiz') +
+      '</b> a day • daily task limits <b>x1</b></p>' +
+      '<button class="btn plain block" disabled>' +
+      (!cur ? 'Current plan: Free' : 'Free plan') + '</button></div>';
     html += PLAN_DEFS.map(function (d) {
       var price = s[d.priceKey], bonus = s[d.bonusKey];
       var isCurrent = cur && cur.plan === d.id;
-      return '<div class="card plan-card' + (isCurrent ? ' plan-current' : '') +
+      return '<div class="card plan-card ' + planThemeClass(d.id) + (isCurrent ? ' plan-current' : '') +
         (selectedPlan === d.id ? ' plan-selected' : '') + '" style="position:relative;padding-right:44px"><img class="card-logo-badge" src="logo-192.png" alt="">' +
-        '<div class="row"><span class="ic gold-bg">' + ICONS.crown + '</span>' +
+        '<div class="row"><span class="ic plan-ic">' + ICONS.crown + '</span>' +
         '<h3 style="margin:0" class="grow">' + d.name + '</h3>' +
-        (isCurrent ? '<span class="badge green">Active</span>' : '') + '</div>' +
-        '<div class="plan-price">' + money(price) + '<span class="plan-price-suffix">/' + days + ' days</span></div>' +
+        (isCurrent ? '<span class="badge green">Current plan</span>' : '') + '</div>' +
+        '<div class="plan-price">' + money(price) + '<span class="plan-price-suffix">/' + plural(days, 'day') + '</span></div>' +
         '<p class="small muted" style="margin:4px 0 12px">Extra <b>' + bonus + '% bonus</b> on every earning<br>' +
-        '<b>' + quizDailyLimitForPlan(d.id) + ' quizzes</b> a day • daily task limits <b>x' +
+        '<b>' + plural(quizDailyLimitForPlan(d.id), 'quiz') + '</b> a day • daily task limits <b>x' +
         ({ plus: '1.5', pro: '2', premium: '2.5', ultra: '3' }[d.id] || '1') + '</b></p>' +
-        '<button class="btn ' + (selectedPlan === d.id ? 'plain' : 'gold') + ' block" data-action="plan-select" data-plan="' + d.id + '"' +
+        '<button class="btn plan-buy-btn ' + (selectedPlan === d.id ? 'plain' : '') + ' block" data-action="plan-select" data-plan="' + d.id + '"' +
         (pending ? ' disabled' : '') + '>' +
         (isCurrent ? 'Extend ' + d.name : 'Get ' + d.name) + '</button></div>';
     }).join('') + '</div>';
@@ -1093,23 +1290,60 @@
         'Once approved, the plan will start and you will get a notification. Open a support ticket if there is a problem.</p></div>';
     } else if (selectedPlan) {
       var def = PLAN_DEFS.find(function (x) { return x.id === selectedPlan; });
-      var payNum = String(s.planPaymentNumber || '').trim();
-      var payMethod = s.planPaymentMethod || 'bKash';
-      html += '<div class="card"><h3>' + def.name + ' plan — make payment</h3>';
-      if (!payNum) {
-        html += '<p class="muted">The payment number has not been set yet, please contact support.</p>' +
+      var payNums = planPayNumbers();
+      var methods = ['bKash', 'Nagad'].filter(function (m) { return payNums[m]; });
+      if (!selectedPayMethod || methods.indexOf(selectedPayMethod) === -1) {
+        selectedPayMethod = methods[0] || null;
+      }
+      html += '<div class="card plan-pay-card ' + planThemeClass(def.id) +
+        '"><h3>' + def.name + ' plan — pay with bKash or Nagad</h3>';
+      if (!methods.length) {
+        html += '<p class="muted">The payment number has not been set yet. ' +
+          'Open a support ticket and the admin will help you buy this plan.</p>' +
           '<button class="btn plain" data-action="go" data-view="support">Open a support ticket</button>';
       } else {
-        html += '<p class="muted small">To the <b>' + esc(payMethod) + '</b> number below, send <b>' +
-          money(s[def.priceKey]) + '</b>, then enter your number and TrxID and submit. ' +
-          'The plan will start after verification.</p>' +
-          '<div class="copy-row"><input type="text" readonly value="' + esc(payNum) + '">' +
-          '<button class="btn" data-action="copy" data-text="' + esc(payNum) + '">Copy number</button></div>' +
-          '<form data-form="plan-order" class="mt"><input type="hidden" name="plan" value="' + def.id + '">' +
+        var payMethod = selectedPayMethod;
+        var payNum = payNums[payMethod];
+        html += '<ol class="pay-steps">' +
+          '<li><b>Choose bKash or Nagad</b> below.</li>' +
+          '<li><b>Send ' + money(s[def.priceKey]) + '</b> to the ' + payMethod +
+          ' number shown (Send Money).</li>' +
+          '<li><b>Enter your number and TrxID</b>, then submit — the plan ' +
+          'starts after the admin verifies the payment.</li></ol>' +
+          '<div class="pay-methods" role="radiogroup" aria-label="Payment method">' +
+          ['bKash', 'Nagad'].map(function (m) {
+            var num = payNums[m];
+            var sel = m === payMethod;
+            return '<button type="button" class="pay-method pay-method-' +
+              m.toLowerCase() + (sel ? ' selected' : '') + '"' +
+              (num ? ' data-action="plan-pay-method" data-method="' + m + '"'
+                   : ' disabled') +
+              ' role="radio" aria-checked="' + (sel ? 'true' : 'false') + '">' +
+              '<span class="pay-method-name">' + m + '</span>' +
+              '<span class="pay-method-sub">' +
+              (num ? esc(num) : 'Not available yet') + '</span></button>';
+          }).join('') + '</div>' +
+          '<label class="field">' + payMethod + ' number to send ' +
+          money(s[def.priceKey]) + ' to</label>' +
+          '<div class="copy-row pay-copy-row"><input type="text" readonly value="' +
+          esc(payNum) + '" aria-label="' + payMethod + ' payment number">' +
+          '<button class="btn" data-action="copy" data-text="' + esc(payNum) +
+          '">Copy number</button></div>' +
+          '<form data-form="plan-order" class="mt">' +
+          '<input type="hidden" name="plan" value="' + def.id + '">' +
+          '<input type="hidden" name="method" value="' + payMethod + '">' +
           '<div class="form-grid">' +
-          '<label class="field">Your ' + esc(payMethod) + ' number<input type="tel" name="senderNumber" required maxlength="11" placeholder="01XXXXXXXXX"></label>' +
-          '<label class="field">TrxID<input type="text" name="trxId" required maxlength="30" placeholder="e.g. 9HX7K2LMNP" style="text-transform:uppercase"></label>' +
-          '</div><button class="btn" type="submit">Submit order — ' + money(s[def.priceKey]) + '</button></form>';
+          '<label class="field">Your ' + payMethod + ' number' +
+          '<input type="tel" name="senderNumber" required maxlength="11" ' +
+          'inputmode="numeric" placeholder="01XXXXXXXXX"></label>' +
+          '<label class="field">TrxID<input type="text" name="trxId" required ' +
+          'maxlength="30" placeholder="e.g. 9HX7K2LMNP" ' +
+          'style="text-transform:uppercase"></label>' +
+          '</div><button class="btn plan-buy-btn block" type="submit">' +
+          'I have paid — submit order (' + money(s[def.priceKey]) + ' via ' +
+          payMethod + ')</button>' +
+          '<p class="small muted" style="margin:10px 0 0">Payment is verified ' +
+          'manually by the admin. Do not submit the same TrxID twice.</p></form>';
       }
       html += '</div>';
     }
@@ -1120,8 +1354,9 @@
           : o.status === 'rejected' ? '<span class="badge red">Rejected</span>'
           : '<span class="badge gold">Awaiting verification</span>';
         return '<div class="list-row"><div class="grow"><div class="title">' +
-          planName(o.plan) + ' plan — ' + money(o.amount) + '</div>' +
-          '<div class="small muted">TrxID: ' + esc(o.trxId) + ' • ' + fmtDate(o.createdAt) + '</div></div>' +
+          planName(o.plan) + ' plan — ' + money(o.amount) + ' ' + planChip(o.plan) + '</div>' +
+          '<div class="small muted">' + (o.method ? esc(o.method) + ' • ' : '') +
+          'TrxID: ' + esc(o.trxId) + ' • ' + fmtDate(o.createdAt) + '</div></div>' +
           badge + '</div>';
       }).join('') + '</div>';
     }
@@ -1160,13 +1395,13 @@
     var html = '';
     if (s.notice) html += '<div class="notice-box">' + esc(s.notice) + '</div>';
     html += campaignBanner();
-    html += '<div class="card wallet-card">' +
+    html += '<div class="card wallet-card ' + planThemeClass(currentPlan() && currentPlan().plan) + '">' +
       '<div class="label">Hello, ' + esc(u.name.split(' ')[0]) + ' — your balance ' + levelBadge(u) + ' ' + planBadge() + '</div>' +
       '<div class="amount">' + money(u.balance) + '</div>' +
       '<div class="wallet-stats">' +
         '<div><div class="n">' + money(u.totalEarned) + '</div><div class="t">Total earned</div></div>' +
         '<div><div class="n">' + money(u.totalWithdrawn) + '</div><div class="t">Total withdrawn</div></div>' +
-        '<div><div class="n">' + S.referrals.length + ' people</div><div class="t">Referred</div></div>' +
+        '<div><div class="n">' + plural(S.referrals.length, 'person') + '</div><div class="t">Referred</div></div>' +
       '</div></div>';
     html += telegramCard();
     html += welcomeCard();
@@ -1183,28 +1418,28 @@
           (quizTierInfo().nextAt ? ' / ' + quizTierInfo().nextAt + ' to ' + quizTierInfo().nextLabel
             : ' correct in total')) +
       earnTile('ad', ICONS.ad, true, 'Watch ads', 'Earn by watching ads', S.adTasks.length ? adLeft + ' left today' : 'Coming soon') +
-      earnTile('youtube', ICONS.youtube, false, 'YouTube tasks', 'Channel subscribe tasks', S.ytTasks.length ? S.ytTasks.length + ' tasks available' : 'Coming soon') +
-      earnTile('spin', ICONS.spin, true, 'Spin', 'Win ' + money(1) + '–' + money(10) + ' every spin', spinLeft + ' spins left today') +
-      earnTile('scratch', ICONS.gift, false, 'Scratch card', 'Scratch to win up to ' + money(5), scratchLeft + ' cards left today') +
-      earnTile('social', ICONS.social, true, 'Social tasks', 'Follow / join tasks', S.socialTasks.length ? S.socialTasks.length + ' tasks available' : 'Coming soon') +
-      earnTile('video', ICONS.video, false, 'Watch videos', 'Earn by watching videos', S.videoTasks.length ? S.videoTasks.length + ' videos available' : 'Coming soon') +
-      earnTile('proof', ICONS.camera, true, 'Proof tasks', 'Earn by submitting proof', S.proofTasks.length ? S.proofTasks.length + ' tasks available' : 'Coming soon') +
-      earnTile('mystery', ICONS.gift, true, 'Mystery box', 'Open a box to win up to ' + money(s.mysteryMaxPrize == null ? 10 : s.mysteryMaxPrize), mysteryLeft + ' boxes left today') +
+      earnTile('youtube', ICONS.youtube, false, 'YouTube tasks', 'Channel subscribe tasks', S.ytTasks.length ? plural(S.ytTasks.length, 'task') + ' available' : 'Coming soon') +
+      earnTile('spin', ICONS.spin, true, 'Spin', 'Win ' + money(1) + '–' + money(10) + ' every spin', plural(spinLeft, 'spin') + ' left today') +
+      earnTile('scratch', ICONS.gift, false, 'Scratch card', 'Scratch to win up to ' + money(5), plural(scratchLeft, 'card') + ' left today') +
+      earnTile('social', ICONS.social, true, 'Social tasks', 'Follow / join tasks', S.socialTasks.length ? plural(S.socialTasks.length, 'task') + ' available' : 'Coming soon') +
+      earnTile('video', ICONS.video, false, 'Watch videos', 'Earn by watching videos', S.videoTasks.length ? plural(S.videoTasks.length, 'video') + ' available' : 'Coming soon') +
+      earnTile('proof', ICONS.camera, true, 'Proof tasks', 'Earn by submitting proof', S.proofTasks.length ? plural(S.proofTasks.length, 'task') + ' available' : 'Coming soon') +
+      earnTile('mystery', ICONS.gift, true, 'Mystery box', 'Open a box to win up to ' + money(s.mysteryMaxPrize == null ? 10 : s.mysteryMaxPrize), plural(mysteryLeft, 'box') + ' left today') +
       earnTile('math', ICONS.math, false, 'Math task', 'Per correct answer ' + money(s.mathReward == null ? 0.5 : s.mathReward), mathLeft + ' left today') +
-      earnTile('memory', ICONS.memory, true, 'Memory game', 'Remember numbers to win ' + money(s.memoryReward == null ? 1 : s.memoryReward), memoryLeft + ' rounds left today') +
+      earnTile('memory', ICONS.memory, true, 'Memory game', 'Remember numbers to win ' + money(s.memoryReward == null ? 1 : s.memoryReward), plural(memoryLeft, 'round') + ' left today') +
       earnTile('hourly', ICONS.clock, false, 'Hourly bonus', 'Every hour ' + money(s.hourlyBonus == null ? 0.5 : s.hourlyBonus), hourlyLeft + ' left today') +
-      earnTile('visit', ICONS.globe, true, 'Website visit', 'Visit websites to earn', (S.visitTasks || []).length ? (S.visitTasks || []).length + ' websites available' : 'Coming soon') +
-      earnTile('article', ICONS.book, false, 'Read articles', 'Read and answer to earn', (S.articles || []).length ? (S.articles || []).length + ' articles available' : 'Coming soon') +
+      earnTile('visit', ICONS.globe, true, 'Website visit', 'Visit websites to earn', (S.visitTasks || []).length ? plural((S.visitTasks || []).length, 'website') + ' available' : 'Coming soon') +
+      earnTile('article', ICONS.book, false, 'Read articles', 'Read and answer to earn', (S.articles || []).length ? plural((S.articles || []).length, 'article') + ' available' : 'Coming soon') +
       earnTile('share', ICONS.social, true, 'Share task', 'Share the app daily', claimsToday('share').length ? 'Claimed today' : money(s.shareReward == null ? 1 : s.shareReward) + ' today') +
-      earnTile('gift', ICONS.gift, false, 'Gift shop', 'Buy gifts with balance', (S.giftItems || []).length ? (S.giftItems || []).length + ' gifts available' : 'Coming soon') +
+      earnTile('gift', ICONS.gift, false, 'Gift shop', 'Buy gifts with balance', (S.giftItems || []).length ? plural((S.giftItems || []).length, 'gift') + ' available' : 'Coming soon') +
       earnTile('captcha', ICONS.captcha, true, 'Captcha task', 'Type the code to earn ' + money(s.captchaReward == null ? 0.5 : s.captchaReward), captchaLeft + ' left today') +
       earnTile('word', ICONS.word, false, 'Word game', 'Unscramble the word to earn ' + money(s.wordReward == null ? 1 : s.wordReward), wordLeft + ' left today') +
       earnTile('truefalse', ICONS.truefalse, true, 'True / False', 'Quick answers earn ' + money(s.trueFalseReward == null ? 0.5 : s.trueFalseReward), truefalseLeft + ' left today') +
       earnTile('picture', ICONS.picture, false, 'Picture quiz', 'Guess the picture to earn ' + money(s.pictureReward == null ? 1 : s.pictureReward), pictureLeft + ' left today') +
       earnTile('typing', ICONS.typing, true, 'Typing task', 'Type the sentence to earn ' + money(s.typingReward == null ? 1 : s.typingReward), typingLeft + ' left today') +
-      earnTile('search', ICONS.search, false, 'Search task', 'Search on Google to earn', (S.searchTasks || []).length ? (S.searchTasks || []).length + ' searches available' : 'Coming soon') +
-      earnTile('puzzle', ICONS.puzzle, true, 'Daily puzzle', 'Solve today\'s riddle to win ' + money(s.puzzleReward == null ? 5 : s.puzzleReward), S.puzzle ? (S.puzzle.solved ? 'Solved today' : S.puzzle.attemptsLeft + ' attempts left') : '') +
-      earnTile('poll', ICONS.poll, false, 'Poll', 'Vote in polls to earn', pollOpen ? pollOpen + ' polls open' : 'No polls yet') +
+      earnTile('search', ICONS.search, false, 'Search task', 'Search on Google to earn', (S.searchTasks || []).length ? plural((S.searchTasks || []).length, 'search') + ' available' : 'Coming soon') +
+      earnTile('puzzle', ICONS.puzzle, true, 'Daily puzzle', 'Solve today\'s riddle to win ' + money(s.puzzleReward == null ? 5 : s.puzzleReward), S.puzzle ? (S.puzzle.solved ? 'Solved today' : plural(S.puzzle.attemptsLeft, 'attempt') + ' left') : '') +
+      earnTile('poll', ICONS.poll, false, 'Poll', 'Vote in polls to earn', pollOpen ? plural(pollOpen, 'poll') + ' open' : 'No polls yet') +
       '</div>';
     html += luckyDrawCard() + contestCard() + refContestCard() + leaderboardCard() + promoCard() + apkDownloadCard() + supportCard();
     html += '<div class="card mt"><div class="row"><div class="grow">' +
@@ -1425,12 +1660,12 @@
   function quizPlanUpsellHtml(info) {
     if (!info.isFree || info.left > 0) return '';
     return '<div class="notice-box" style="margin-top:12px">' +
-      '<b>Upgrade your plan for up to ' + info.ultraLimit + ' quizzes a day</b><br>' +
+      '<b>Upgrade your plan for up to ' + plural(info.ultraLimit, 'quiz') + ' a day</b><br>' +
       '<span class="small">Free ' + quizDailyLimitForPlan('free') +
       ' • Plus ' + quizDailyLimitForPlan('plus') +
       ' • Pro ' + quizDailyLimitForPlan('pro') +
       ' • Premium ' + quizDailyLimitForPlan('premium') +
-      ' • Ultra ' + quizDailyLimitForPlan('ultra') + ' quizzes a day</span><br>' +
+      ' • Ultra ' + quizDailyLimitForPlan('ultra') + ' ' + (quizDailyLimitForPlan('ultra') === 1 ? 'quiz' : 'quizzes') + ' a day</span><br>' +
       '<button class="btn gold small-btn" style="margin-top:8px" data-action="go" data-view="plans">' +
       ICONS.crown + ' View plans</button></div>';
   }
@@ -1446,10 +1681,12 @@
       return '<div class="card center task-card-head"><img class="task-logo-badge" src="logo-192.png" alt=""><h2>Play quiz</h2>' +
         quizTierHtml() +
         '<p class="muted"><b>' + money(tierReward === null ? s.quizReward : tierReward) +
-        '</b> for every correct ' + tierInfo.label + ' answer. You have 30 seconds per question.<br>' +
-        'Today you have answered ' + doneToday.length + ' questions, with <b>' + left +
-        ' of ' + daily.limit + ' left</b> (' + daily.planLabel + ' plan: ' +
-        daily.limit + ' quizzes a day).</p>' +
+        '</b> for every correct ' + tierInfo.label + ' answer. You have ' +
+        plural(30, 'second') + ' per question.<br>' +
+        'Today you have answered ' + plural(doneToday.length, 'question') +
+        ', with <b>' + left + ' of ' + daily.limit + ' left</b> (' +
+        daily.planLabel + ' plan: ' + plural(daily.limit, 'quiz') +
+        ' a day).</p>' +
         (left > 0
           ? '<button class="btn" data-action="quiz-start">Start quiz</button>'
           : '<p class="badge gold">Today\'s quiz is finished — come back tomorrow</p>') +
@@ -1472,11 +1709,12 @@
     var pct = Math.round((quizSession.index / quizSession.queue.length) * 100);
     var html = '<div class="card task-card-head" style="padding-right:44px"><img class="task-logo-badge" src="logo-192.png" alt=""><div class="quiz-meta"><span>Question ' + (quizSession.index + 1) + ' / ' + quizSession.queue.length + '</span>' +
       '<span class="badge gold">' + quizTierLabel(quizNormTier(q.difficulty) || quizTierInfo().tier) + '</span>' +
-      '<span id="quizClock">30 seconds</span></div>' +
+      '<span id="quizClock">' + plural(30, 'second') + '</span></div>' +
       '<div class="progress"><div style="width:' + pct + '%"></div></div>' +
       '<div class="quiz-question">' + esc(q.question) + '</div>';
     q.options.forEach(function (opt, i) {
       var cls = 'quiz-option', dis = '';
+      if (quizSession.busy) dis = 'disabled';
       if (quizSession.picked !== null) {
         dis = 'disabled';
         if (i === quizSession.correctOption) cls += ' correct';
@@ -1489,9 +1727,12 @@
       html += '<div class="' + (quizSession.lastCorrect ? 'success-box' : 'error-box') + ' mt">' +
         (quizSession.lastCorrect
           ? 'Correct answer! ' + money(quizSession.lastReward) + ' has been added to your balance.'
-          : 'Wrong answer. The correct answer is shown in green.') + '</div>' +
+          : quizSession.picked === -1
+            ? 'Time is up! No reward for this question. The correct answer is shown in green.'
+            : 'Wrong answer. The correct answer is shown in green.') + '</div>' +
         '<button class="btn block" data-action="quiz-next">' +
-        (quizSession.index + 1 >= quizSession.queue.length ? 'See result' : 'Next question') + '</button>';
+        (quizSession.index + 1 >= quizSession.queue.length ? 'See result' : 'Next question') +
+        '</button><p class="small muted center">Continuing automatically…</p>';
     }
     return html + '</div>';
   }
@@ -1532,7 +1773,7 @@
       if (done) btn = '<span class="badge green">' + doneText + '</span>';
       else if (run) btn = '<button class="btn gold small-btn" data-action="task-claim" data-kind="' + kind + '" data-id="' + t.id + '" id="claim-' + t.id + '" disabled>Please wait…</button>';
       else btn = '<button class="btn small-btn" data-action="task-start" data-kind="' + kind + '" data-id="' + t.id + '">' + conf.btn + '</button>';
-      var meta = (t.platform ? esc(t.platform) + ' • ' : '') + t.seconds + ' second wait • Reward <b>' + money(t.reward) + '</b>' +
+      var meta = (t.platform ? esc(t.platform) + ' • ' : '') + plural(t.seconds, 'second') + ' wait • Reward <b>' + money(t.reward) + '</b>' +
         (kind === 'social' ? (t.repeatMode === 'once' ? ' • Once only' : ' • Daily') : '') +
         ((kind === 'video' || kind === 'visit' || kind === 'search') ? ' • ' + effectiveLimit(Math.max(1, t.dailyLimit || 1)) + ' per day (' + todayThis + ' done)' : '');
       return '<div class="card task-card-head" style="padding-right:44px"><img class="task-logo-badge" src="logo-192.png" alt=""><div class="row"><div class="grow">' +
@@ -1546,22 +1787,49 @@
     var s = S.settings;
     var limit = effectiveLimit(s.scratchDailyLimit || 2, 'scratch');
     var left = Math.max(0, limit - claimsToday('scratch').length);
+    var hasCard = left > 0 || scratchBusy || scratchResult;
+    var prizeText = scratchResult ? money(scratchResult.prize)
+      : scratchBusy ? '…' : '?';
+    var prizeSub = scratchResult
+      ? (scratchResult.prize > 0 ? 'Added to your balance' : 'No prize this time')
+      : 'Your prize is under the cover';
     var cardInner;
-    if (scratchBusy) {
-      cardInner = '<div class="scratch-card scratching"><span>Scratching…</span></div>';
-    } else if (scratchResult) {
-      cardInner = '<div class="scratch-card revealed"><span class="scratch-prize">' +
-        (scratchResult.prize > 0 ? money(scratchResult.prize) : 'Tk 0') + '</span>' +
-        '<span class="small muted">' + (scratchResult.prize > 0 ? 'Added to your balance' : 'No prize this time') + '</span></div>';
+    if (!hasCard) {
+      cardInner = '<div class="scratch-card"><span>BD INCOME</span>' +
+        '<span class="small">No cards left today</span></div>';
+    } else if (scratchRevealed && scratchResult) {
+      cardInner = '<div class="scratch-card revealed">' +
+        '<span class="scratch-prize">' + money(scratchResult.prize) + '</span>' +
+        '<span class="small muted">' + prizeSub + '</span></div>';
     } else {
-      cardInner = '<div class="scratch-card"><span>BD INCOME</span><span class="small">Scratch the card to reveal your prize</span></div>';
+      // Prize layer underneath, canvas cover on top. The prize is
+      // decided by the server on claim; scratching only reveals it.
+      cardInner = '<div class="scratch-wrap" id="scratchWrap">' +
+        '<div class="scratch-card revealed scratch-under">' +
+        '<span class="scratch-prize" id="scratchPrize">' + prizeText + '</span>' +
+        '<span class="small muted" id="scratchPrizeSub">' + prizeSub + '</span></div>' +
+        '<canvas class="scratch-canvas" id="scratchCanvas" width="640" height="360" ' +
+        'aria-label="Scratch card cover — drag to scratch, or use the Scratch card button"></canvas>' +
+        '</div>' +
+        '<p class="small muted">Drag on the card to scratch it.</p>';
     }
+    var btnText, btnDisabled = '';
+    if (scratchBusy && !scratchRevealOnReady) {
+      btnText = 'Scratch card'; // button can still reveal when ready
+    } else if (scratchBusy) btnText = 'Scratching…';
+    else if (scratchResult && !scratchRevealed) btnText = 'Reveal prize';
+    else if (left <= 0) { btnText = 'No cards left today'; btnDisabled = 'disabled'; }
+    else if (scratchResult) btnText = 'Scratch another card';
+    else btnText = 'Scratch card';
+    if (scratchBusy && scratchRevealOnReady) btnDisabled = 'disabled';
     return '<div class="card center task-card-head"><img class="task-logo-badge" src="logo-192.png" alt=""><h2>Scratch card</h2>' +
-      '<p class="muted">Every day ' + limit + ' cards. You have <b>' + left + ' left</b> today. Top prize ' + money(5) + '.</p>' +
+      '<p class="muted">Every day ' + plural(limit, 'card') + '. You have <b>' +
+      plural(left, 'card') + ' left</b> today. Top prize ' + money(5) + '.</p>' +
       cardInner +
-      '<button class="btn gold" data-action="scratch" ' + (left <= 0 || scratchBusy ? 'disabled' : '') + '>' +
-      (scratchBusy ? 'Scratching…' : left <= 0 ? 'No cards left today' : scratchResult ? 'Scratch another card' : 'Scratch card') + '</button>' +
-      (left <= 0 ? '<p class="small muted mt">Tomorrow you will get ' + limit + ' cards again.</p>' : '') +
+      '<button class="btn gold" data-action="scratch" ' + btnDisabled + '>' +
+      btnText + '</button>' +
+      (left <= 0 && scratchRevealed
+        ? '<p class="small muted mt">Tomorrow you will get ' + plural(limit, 'card') + ' again.</p>' : '') +
       '</div>';
   }
 
@@ -1624,14 +1892,14 @@
         '৳' + seg.prize + '</span>';
     }).join('');
     return '<div class="card center task-card-head"><img class="task-logo-badge" src="logo-192.png" alt=""><h2>Spin</h2>' +
-      '<p class="muted">Every day ' + spinLimit + ' free spins — every spin wins <b>' + money(1) + ' to ' + money(10) + '</b>. You have <b>' + left + ' left</b> today.</p>' +
+      '<p class="muted">Every day ' + plural(spinLimit, 'free spin') + ' — every spin wins <b>' + money(1) + ' to ' + money(10) + '</b>. You have <b>' + plural(left, 'spin') + ' left</b> today.</p>' +
       '<div class="wheel-wrap"><div class="wheel-pointer"></div>' +
       '<div id="wheel" style="background:' + gradient + ';transform:rotate(' + spinRotation + 'deg)">' + labels + '</div>' +
       '<div class="wheel-center">BD<br>INCOME</div></div>' +
       (spinResult ? '<div class="success-box">' + esc(spinResult) + '</div>' : '') +
       '<button class="btn gold" data-action="spin" ' + (left <= 0 || spinBusy ? 'disabled' : '') + '>' +
       (spinBusy ? 'Spinning…' : left <= 0 ? 'No spins left today' : 'Spin now') + '</button>' +
-      (left <= 0 ? '<p class="small muted mt">Tomorrow you will get ' + spinLimit + ' spins again.</p>' : '') +
+      (left <= 0 ? '<p class="small muted mt">Tomorrow you will get ' + plural(spinLimit, 'spin') + ' again.</p>' : '') +
       '</div>';
   }
 
@@ -1645,19 +1913,19 @@
       boxInner = '<div class="mystery-box opening"><span>Opening the box…</span></div>';
     } else if (mysteryResult) {
       boxInner = '<div class="mystery-box revealed"><span class="mystery-prize">' +
-        (mysteryResult.prize > 0 ? money(mysteryResult.prize) : 'Tk 0') + '</span>' +
+        money(mysteryResult.prize) + '</span>' +
         '<span class="small muted">' + (mysteryResult.prize > 0 ? 'Added to your balance' : 'No prize this time') + '</span></div>';
     } else {
       boxInner = '<div class="mystery-box"><span class="mystery-q">?</span>' +
         '<span class="small">Nobody knows what is inside the box!</span></div>';
     }
     return '<div class="card center task-card-head"><img class="task-logo-badge" src="logo-192.png" alt=""><h2>Mystery box</h2>' +
-      '<p class="muted">Every day ' + limit + ' free boxes. You have <b>' + left + ' left</b> today. ' +
-      'The prize can be Tk 0–' + money(maxPrize) + '.</p>' +
+      '<p class="muted">Every day ' + plural(limit, 'free box') + '. You have <b>' + plural(left, 'box') + ' left</b> today. ' +
+      'The prize can be ' + money(0) + '–' + money(maxPrize) + '.</p>' +
       boxInner +
       '<button class="btn gold" data-action="mystery" ' + (left <= 0 || mysteryBusy ? 'disabled' : '') + '>' +
       (mysteryBusy ? 'Opening…' : left <= 0 ? 'No boxes left today' : mysteryResult ? 'Open another box' : 'Open box') + '</button>' +
-      (left <= 0 ? '<p class="small muted mt">Tomorrow you will get ' + limit + ' boxes again.</p>' : '') +
+      (left <= 0 ? '<p class="small muted mt">Tomorrow you will get ' + plural(limit, 'box') + ' again.</p>' : '') +
       '</div>';
   }
 
@@ -1695,7 +1963,7 @@
     var reward = s.memoryReward == null ? 1 : s.memoryReward;
     var head = '<div class="card center task-card-head"><img class="task-logo-badge" src="logo-192.png" alt=""><h2>Memory game</h2>' +
       '<p class="muted">5 numbers will be shown for 4 seconds — remember them and enter them correctly to win <b>' +
-      money(reward) + '</b>. A mistake also uses up one chance. You have <b>' + left + ' rounds left</b> today.</p>';
+      money(reward) + '</b>. A mistake also uses up one chance. You have <b>' + plural(left, 'round') + ' left</b> today.</p>';
     if (memorySession && memorySession.phase === 'done') {
       var r = memorySession.result;
       return head + '<div class="' + (r.correct ? 'success-box' : 'error-box') + '">' +
@@ -1720,11 +1988,18 @@
         return '<button type="button" class="memory-key" data-action="memory-pad" data-digit="' + d + '">' + d + '</button>';
       }).join('');
       return head + '<p class="small muted">Enter the numbers you saw:</p>' +
-        '<div class="memory-sequence input">' + slots + '</div>' +
+        '<div class="memory-sequence input" id="memorySlots">' + slots + '</div>' +
+        '<div class="memory-entered" id="memoryEntered" aria-live="polite">' +
+        (entered ? 'Entered: ' + esc(entered) : 'Entered: —') + '</div>' +
         '<div class="memory-pad">' + pad +
         '<button type="button" class="memory-key plain" data-action="memory-clear">Clear</button>' +
         '<button type="button" class="memory-key plain" data-action="memory-back">←</button>' +
-        '</div></div>';
+        '</div>' +
+        '<button type="button" class="btn mt" id="memorySubmit" ' +
+        'data-action="memory-submit" ' +
+        (entered.length === 5 ? '' : 'disabled') + '>' +
+        (entered.length === 5 ? 'Submit ' + esc(entered) : 'Submit') +
+        '</button></div>';
     }
     return head + (left > 0
       ? '<button class="btn" data-action="memory-start">Start game</button>'
@@ -1766,7 +2041,7 @@
     }
     return '<div class="card center task-card-head"><img class="task-logo-badge" src="logo-192.png" alt=""><h2>Hourly bonus</h2>' +
       '<p class="muted">Once every hour, a free bonus of <b>' + money(h.reward) + '</b>. ' +
-      'Up to ' + h.limit + ' times a day — you have claimed ' + h.claimedToday + ' today, with <b>' + left + ' left</b>.</p>' +
+      'Up to ' + plural(h.limit, 'time') + ' a day — you have claimed ' + h.claimedToday + ' today, with <b>' + left + ' left</b>.</p>' +
       body + '</div>' + keepEarningCard('hourly');
   }
 
@@ -1781,14 +2056,14 @@
     var html = '<h2 style="margin:2px 2px 12px">Support tickets</h2>' +
       '<div class="card task-card-head" style="position:relative;padding-right:44px"><img class="card-logo-badge" src="logo-192.png" alt=""><h3>Open a new ticket</h3>' +
       '<p class="muted small">Describe your problem and send it — you will get a notification when the admin replies. ' +
-      'You can keep at most 3 tickets open at once (currently ' + open + ' open).</p>' +
+      'You can keep at most ' + plural(3, 'ticket') + ' open at once (currently ' + open + ' open).</p>' +
       '<form data-form="ticket-create">' +
       '<label class="field">Subject<input type="text" name="subject" required minlength="3" maxlength="120" ' +
       'placeholder="e.g. I did not receive my withdraw payment"></label>' +
       '<label class="field">Write the details<textarea name="message" required minlength="5" maxlength="1000" rows="4" ' +
       'placeholder="Describe the problem in detail"></textarea></label>' +
       '<button class="btn" type="submit">Send ticket</button></form></div>';
-    html += '<div class="card"><h3>My tickets (' + tickets.length + ')</h3>' +
+    html += '<div class="card"><h3>My ' + plural(tickets.length, 'ticket') + '</h3>' +
       (tickets.length ? tickets.map(function (t) {
         return '<div class="list-row"><div class="grow">' +
           '<div class="title">' + esc(t.subject) + '</div>' +
@@ -1821,8 +2096,8 @@
       '<img class="card-logo-badge" src="logo-192.png" alt="">' +
       '<div class="row"><span class="ic gold-bg">' + ICONS.gift + '</span>' +
       '<div class="grow"><h3 style="margin:0">Welcome bonus ' + money(w.bonus) + '</h3>' +
-      '<div class="small muted">Finish all ' + w.totalSteps + ' tasks within ' +
-      w.days + ' days of joining (' + w.daysLeft + ' day(s) left) and the bonus ' +
+      '<div class="small muted">Finish all ' + plural(w.totalSteps, 'task') + ' within ' +
+      plural(w.days, 'day') + ' of joining (' + plural(w.daysLeft, 'day') + ' left) and the bonus ' +
       'is added automatically. Progress: <b>' + w.doneCount + '/' + w.totalSteps +
       '</b></div></div></div>' + rows + '</div>';
   }
@@ -1845,7 +2120,7 @@
     var rows = (c.standings || []).length ? c.standings.map(function (r) {
       return '<div class="list-row"><span class="rank">' + r.rank + '</span>' +
         '<div class="grow"><div class="title">' + esc(r.name) + '</div></div>' +
-        '<b>' + r.count + ' referrals</b>' +
+        '<b>' + plural(r.count, 'referral') + '</b>' +
         (r.rank <= 3 ? '<span class="badge gold">' + money(prizes[r.rank - 1]) + '</span>' : '') +
         '</div>';
     }).join('') : '<p class="muted small">No paid referrals this week yet — be the first!</p>';
@@ -1853,7 +2128,7 @@
       ? '<hr class="sep"><h4>Last week winners</h4>' + c.previousWinners.map(function (w) {
           return '<div class="list-row"><span class="rank">' + w.rank + '</span>' +
             '<div class="grow"><div class="title">' + esc(w.name) + '</div>' +
-            '<div class="small muted">' + w.count + ' referrals</div></div>' +
+            '<div class="small muted">' + plural(w.count, 'referral') + '</div></div>' +
             '<b>' + money(w.amount) + '</b></div>';
         }).join('')
       : '';
@@ -1901,7 +2176,7 @@
         (remain > 0
           ? '<p class="small muted center" id="articleCountdown" data-ready="' +
             (a.startedAt + a.seconds * 1000) + '">Please read… answers unlock in ' +
-            remain + ' seconds</p>'
+            plural(remain, 'second') + '</p>'
           : '<p class="small muted center">Choose the correct answer.</p>') +
         '<p class="center"><button class="btn plain small-btn" data-action="article-close">Cancel</button></p></div>';
     }
@@ -1923,7 +2198,7 @@
         '<img class="task-logo-badge" src="logo-192.png" alt="">' +
         '<div class="row"><div class="grow">' +
         '<div class="title" style="font-weight:700">' + esc(t.title) + '</div>' +
-        '<div class="small muted">' + t.seconds + ' second read • Reward <b>' +
+        '<div class="small muted">' + plural(t.seconds, 'second') + ' read • Reward <b>' +
         money(t.reward) + '</b>' +
         (t.repeatMode === 'once' ? ' • Once only'
           : ' • ' + limit + ' per day (' + todayThis + ' done)') +
@@ -1939,7 +2214,21 @@
     var s = S.settings;
     var done = claimsToday('share').length > 0;
     var remain = shareRun
-      ? Math.ceil(10 - (Date.now() - shareRun.startedAt) / 1000) : 0;
+      ? Math.max(0, Math.ceil(10 - (Date.now() - shareRun.startedAt) / 1000)) : 0;
+    var shareText = 'Earn money with BD INCOME — quiz, tasks and referral bonus! Join with my link:';
+    var link = referLink();
+    var waHref = 'https://wa.me/?text=' +
+      encodeURIComponent(shareText + ' ' + link);
+    var fbHref = 'https://www.facebook.com/sharer/sharer.php?u=' +
+      encodeURIComponent(link);
+    var fallbacks = done ? '' :
+      '<div class="share-fallbacks">' +
+      '<a class="btn plain small-btn" data-action="share-fallback" href="' +
+        esc(waHref) + '" target="_blank" rel="noopener">WhatsApp</a>' +
+      '<a class="btn plain small-btn" data-action="share-fallback" href="' +
+        esc(fbHref) + '" target="_blank" rel="noopener">Facebook</a>' +
+      '<button class="btn plain small-btn" data-action="share-copy">' +
+        ICONS.copy + ' Copy link</button></div>';
     return '<div class="card center task-card-head">' +
       '<img class="task-logo-badge" src="logo-192.png" alt="">' +
       '<h2>Daily share task</h2>' +
@@ -1952,11 +2241,12 @@
         : shareRun
           ? '<button class="btn gold" id="shareClaimBtn" data-action="share-claim" ' +
             (remain > 0 ? 'disabled' : '') + '>' +
-            (remain > 0 ? 'Please wait… ' + remain + ' seconds' : 'Claim reward') +
+            (remain > 0 ? 'Please wait… ' + plural(remain, 'second') : 'Claim reward') +
             '</button>' +
             '<p class="small muted mt">Thanks for sharing! Claim when the wait is over.</p>'
           : '<button class="btn gold" data-action="share-start">' + ICONS.social +
             ' Share now</button>') +
+      fallbacks +
       '</div>';
   }
   function giftShopView() {
@@ -2024,7 +2314,7 @@
       desc: 'Look at the picture and choose the correct answer.' },
     typing: { title: 'Typing task', rewardKey: 'typingReward',
       limitKey: 'typingDailyLimit', limitDefault: 5, rewardDefault: 1,
-      desc: 'Type the sentence exactly as shown. Capital and small letters do not matter, and there is no speed test.' }
+      desc: 'Match the sentence shown. Capital and small letters do not matter, punctuation differences are forgiven, and there is no speed test. Type it yourself — pasting is not allowed.' }
   };
   function challengeLeft(kind) {
     var cfg = CHALLENGE_UI[kind];
@@ -2070,7 +2360,7 @@
           ? '<button class="btn" data-action="challenge-start" data-kind="' +
             kind + '">Next round</button>'
           : '<p class="badge gold">Today\'s ' + cfg.title.toLowerCase() +
-            ' rounds are finished — come back tomorrow</p>') + '</div>';
+            ' ' + (info.left === 1 ? 'round is' : 'rounds are') + ' finished — come back tomorrow</p>') + '</div>';
     }
     if (session && session.challengeId) {
       var body = '';
@@ -2090,8 +2380,9 @@
           esc(session.scrambled || '').split('').map(function (ch) {
             return '<span>' + esc(ch) + '</span>';
           }).join('') + '</div>' +
-          '<p class="muted">Meaning hint: <b>' + esc(session.hint || '') +
-          '</b> (' + (session.length || '') + ' letters)</p>' +
+          '<p class="muted word-hint-line">Meaning hint: ' +
+          '<b class="word-hint" lang="bn">' + esc(session.hint || '') +
+          '</b> (' + plural(session.length || 0, 'letter') + ')</p>' +
           '<form data-form="challenge-answer" class="copy-row challenge-form">' +
           '<input type="hidden" name="kind" value="word">' +
           '<input type="text" name="answer" required autocomplete="off" ' +
@@ -2120,8 +2411,8 @@
           esc(session.sentence || '') + '</div>' +
           '<form data-form="challenge-answer" class="challenge-form">' +
           '<input type="hidden" name="kind" value="typing">' +
-          '<textarea name="answer" required rows="3" autocomplete="off" ' +
-          'autocapitalize="none" spellcheck="false" onpaste="return false" ' +
+          '<textarea name="answer" class="typing-input" required rows="3" autocomplete="off" ' +
+          'autocapitalize="none" spellcheck="false" ' +
           'placeholder="Type the sentence here" ' +
           'aria-label="Type the sentence"></textarea>' +
           '<button class="btn block mt" type="submit">Submit</button></form>';
@@ -2132,7 +2423,7 @@
       ? '<button class="btn" data-action="challenge-start" data-kind="' +
         kind + '">Start</button>'
       : '<p class="badge gold">Today\'s ' + cfg.title.toLowerCase() +
-        ' rounds are finished — come back tomorrow</p>') + '</div>';
+        ' ' + (info.left === 1 ? 'round is' : 'rounds are') + ' finished — come back tomorrow</p>') + '</div>';
   }
 
   /* ---------- v10: daily puzzle ---------- */
@@ -2147,8 +2438,8 @@
     }
     var html = head +
       '<p class="muted">One puzzle for everyone, every day. Solve it to win <b>' +
-      money(p.reward) + '</b>. You have <b>' + p.attemptsLeft +
-      ' attempt' + (p.attemptsLeft === 1 ? '' : 's') + ' left</b> today.</p>' +
+      money(p.reward) + '</b>. You have <b>' +
+      plural(p.attemptsLeft, 'attempt') + ' left</b> today.</p>' +
       '<div class="puzzle-question">' + esc(p.question) + '</div>';
     if (puzzleResult) {
       html += '<div class="' +
@@ -2159,8 +2450,8 @@
           : 'That is not the answer.' +
             (puzzleResult.correctAnswer
               ? ' The answer was: <b>' + esc(puzzleResult.correctAnswer) + '</b>'
-              : ' Try again — ' + puzzleResult.attemptsLeft +
-                ' attempt(s) left.')) + '</div>';
+              : ' Try again — ' + plural(puzzleResult.attemptsLeft, 'attempt') +
+                ' left.')) + '</div>';
     }
     if (p.solved) {
       html += '<p class="badge green">Solved today — a new puzzle comes tomorrow</p>';
@@ -2189,8 +2480,8 @@
       '<img class="task-logo-badge" src="logo-192.png" alt="">' +
       '<h2>Poll</h2>' +
       '<p class="muted" style="margin:0">Vote in a poll to earn the reward. ' +
-      'One vote per poll. You can vote in <b>' + left +
-      ' more poll' + (left === 1 ? '' : 's') + '</b> today.</p></div>';
+      'One vote per poll. You can vote in <b>' + plural(left, 'more poll') +
+      '</b> today.</p></div>';
     var polls = S.polls || [];
     if (!polls.length) {
       return head + '<div class="card"><div class="empty">' +
@@ -2214,7 +2505,7 @@
             '%"></span></div></div>';
         }).join('') + '</div>' +
         '<p class="small muted" style="margin:8px 0 0">' +
-        (p.totalVotes || 0) + ' vote(s) in total' +
+        plural(p.totalVotes || 0, 'vote') + ' in total' +
         (p.ended && !p.voted ? ' • This poll has ended' : '') + '</p>';
       } else {
         body = '<div class="quiz-options picture-options">' +
@@ -2261,14 +2552,14 @@
           '"></label>';
       }).join('') + '</div>' +
       '<div class="form-grid">' +
-      '<label class="field">Reward (Tk)<input type="number" name="reward" ' +
+      '<label class="field">Reward (৳)<input type="number" name="reward" ' +
       'required min="0" step="any" value="' +
       (editing ? editing.reward : (s.pollReward == null ? 0.5 : s.pollReward)) +
       '"></label>' +
       '<label class="field">Ends at (optional)<input type="datetime-local" ' +
       'name="endsAt" value="' +
       (editing && editing.endsAt
-        ? String(editing.endsAt).slice(0, 16) : '') + '"></label>' +
+        ? localDateTimeValue(editing.endsAt) : '') + '"></label>' +
       '<label class="field">Status<select name="active">' +
       '<option value="1"' + (!editing || editing.active ? ' selected' : '') +
       '>On</option><option value="0"' +
@@ -2287,7 +2578,7 @@
         return '<div class="list-row"><div class="grow">' +
           '<div class="title">' + esc(p.question) + '</div>' +
           '<div class="small muted">' + results + '<br>' +
-          (p.totalVotes || 0) + ' vote(s) • Reward ' + money(p.reward) +
+          plural(p.totalVotes || 0, 'vote') + ' • Reward ' + money(p.reward) +
           (p.endsAt ? ' • Ends ' + fmtDate(p.endsAt) : '') +
           (p.active ? '' : ' • Off') + '</div></div>' +
           '<div class="row"><button class="btn plain small-btn" ' +
@@ -2333,7 +2624,8 @@
   function walletView() {
     var s = S.settings, u = S.user;
     var html = '<h2 style="margin:2px 2px 12px">Wallet</h2>' +
-      '<div class="card wallet-card"><div class="label">Current balance</div>' +
+      '<div class="card wallet-card ' + planThemeClass(currentPlan() && currentPlan().plan) +
+      '"><div class="label">Current balance ' + planBadge() + '</div>' +
       '<div class="amount">' + money(u.balance) + '</div>' +
       '<div class="wallet-stats wallet-stats-2"><div><div class="n">' + money(u.totalEarned) + '</div><div class="t">Total earned</div></div>' +
       '<div><div class="n">' + money(u.totalWithdrawn) + '</div><div class="t">Total withdrawn</div></div></div></div>';
@@ -2349,7 +2641,7 @@
       C.RECHARGE_OPERATORS.map(function (op) { return '<option value="' + op + '">' + op + '</option>'; }).join('') +
       '</select></label>' +
       '<label class="field">Number<input type="tel" name="number" required maxlength="11" placeholder="01XXXXXXXXX"></label>' +
-      '<label class="field">Amount (Tk)<input type="number" name="amount" id="wdAmount" required min="' + wdMin + '" step="any" placeholder="' + wdMin + '"></label>' +
+      '<label class="field">Amount (৳)<input type="number" name="amount" id="wdAmount" required min="' + wdMin + '" step="any" placeholder="' + wdMin + '"></label>' +
       '</div><button class="btn" type="submit">Send withdraw request</button></form></div>';
     if (S.withdraws.length) {
       html += '<div class="card"><h3>Withdraw history</h3>' + S.withdraws.map(function (w) {
@@ -2393,11 +2685,12 @@
       'you will also earn <b>' + (s.referralCommission2Percent == null ? 2 : s.referralCommission2Percent) +
       '% level 2 commission</b> on their earnings too. Level 2 commission earned so far <b>' +
       money(S.commission2Total || 0) + '</b>.</p></div>';
-    html += '<div class="card"><h3>Your referrals (' + S.referrals.length + ' people • earned ' + money(totalRefEarn) +
+    html += '<div class="card"><h3>Your referrals (' + plural(S.referrals.length, 'person') + ' • earned ' + money(totalRefEarn) +
       (pending.length ? ' • pending ' + money(pendingAmount) : '') + ')</h3>' +
       (S.referrals.length ? S.referrals.map(function (r) {
         var isPending = r.status === 'pending';
-        return '<div class="list-row"><div class="grow"><div class="title">' + esc(r.referredName || 'New user') + '</div>' +
+        return '<div class="list-row"><div class="grow"><div class="title">' + esc(r.referredName || 'New user') +
+          ' ' + planChip(r.referredPlan) + '</div>' +
           '<div class="small muted">' + fmtDate(r.createdAt) +
           (isPending ? ' • Waiting for Telegram join and first earning' : '') +
           (r.commissionEarned ? ' • Commission earned ' + money(r.commissionEarned) : '') + '</div></div>' +
@@ -2428,9 +2721,11 @@
   }
   function profileView() {
     var u = S.user;
-    return '<h2 style="margin:2px 2px 12px">Profile</h2><div class="card">' +
-      '<div class="row"><img src="logo-192.png" alt="" style="width:58px;height:58px;border-radius:14px">' +
-      '<div class="grow"><div style="font-weight:700;font-size:19px">' + esc(u.name) + '</div>' +
+    return '<h2 style="margin:2px 2px 12px">Profile</h2><div class="card profile-head-card ' +
+      planThemeClass(currentPlan() && currentPlan().plan) + '">' +
+      '<div class="row"><span class="profile-avatar"><img src="logo-192.png" alt=""></span>' +
+      '<div class="grow"><div style="font-weight:700;font-size:19px">' + esc(u.name) +
+      ' ' + planBadge() + '</div>' +
       '<div class="small muted">' + esc(u.email) + ' • ' + esc(u.phone) + '</div>' +
       '<div class="small muted">Joined ' + fmtDate(u.createdAt) + '</div></div></div></div>' +
       '<div class="card">' +
@@ -2439,23 +2734,28 @@
         '<div class="small muted">Your level rises as your referrals and total earnings grow, with a bonus of ' + money(S.settings.levelBonus || 10) + ' per level</div></div>' +
         levelBadge(u) + '</div>' +
       '<div class="list-row"><div class="grow"><div class="title">Your plan</div>' +
-        '<div class="small muted">' + (currentPlan()
-          ? planName(currentPlan().plan) + ' — valid until ' + fmtDate(currentPlan().expiresAt)
-          : 'Get an extra bonus on every earning with a plan') + '</div></div>' +
-        (currentPlan() ? planBadge() + ' ' : '') +
+        '<div class="small muted"><b>' + currentPlanText() + '</b>' +
+        (currentPlan() ? '' : '<br>Get an extra bonus on every earning with a plan') +
+        '</div></div>' + planBadge() + ' ' +
         '<button class="btn gold small-btn" data-action="go" data-view="plans">' + ICONS.crown + ' Plans</button></div>' +
       '<div class="list-row"><div class="grow"><div class="title">Referral code</div></div><b>' + esc(u.referralCode) + '</b></div>' +
       '<div class="list-row"><div class="grow"><div class="title">Telegram join</div></div>' +
         (u.telegramJoined ? '<span class="badge green">Joined</span>' : '<span class="badge red">Not joined</span>') + '</div>' +
       (pushPublicKey() ? pushProfileRow() : '') +
       '<div class="list-row dob-row"><div class="grow"><div class="title">Date of birth</div>' +
-        '<div class="small muted">' + (S.birthday && S.birthday.dateOfBirth
-          ? 'Set — birthday bonus ' + money(S.birthday.bonus) + ' every year'
-          : 'Set it once and get a ' + money(S.settings.birthdayBonus == null ? 10 : S.settings.birthdayBonus) + ' bonus on your birthday') +
+        '<div class="small muted">' + (((S.birthday && S.birthday.dateOfBirth) || u.dateOfBirth)
+          ? 'Set — birthday bonus ' + money((S.birthday && S.birthday.bonus) != null ? S.birthday.bonus : (S.settings.birthdayBonus == null ? 10 : S.settings.birthdayBonus)) + ' every year'
+          : 'Set it once (it can only be set once) and get a ' + money(S.settings.birthdayBonus == null ? 10 : S.settings.birthdayBonus) + ' bonus on your birthday') +
         '</div></div>' +
-        (S.birthday && S.birthday.dateOfBirth
-          ? '<span class="badge green">' + esc(S.birthday.dateOfBirth) + '</span>'
-          : '<form data-form="dob" class="copy-row dob-form"><input type="date" name="dob" required aria-label="Date of birth">' +
+        (((S.birthday && S.birthday.dateOfBirth) || u.dateOfBirth)
+          ? '<span class="badge green">' + esc((S.birthday && S.birthday.dateOfBirth) || u.dateOfBirth) + '</span>'
+          : '<form data-form="dob" class="copy-row dob-form">' +
+            '<input type="date" name="dob" required max="' +
+            (function () { var d = new Date();
+              return d.getFullYear() + '-' +
+                ('0' + (d.getMonth() + 1)).slice(-2) + '-' +
+                ('0' + d.getDate()).slice(-2); })() +
+            '" aria-label="Date of birth">' +
             '<button class="btn gold small-btn" type="submit">Save</button></form>') +
         '</div>' +
       '<div class="list-row"><div class="grow"><div class="title">Dark mode</div>' +
@@ -2532,14 +2832,15 @@
       ['plans', 'Plan Orders'],
       ['notifications', 'Notifications'], ['reports', 'Reports'],
       ['settings', 'Settings'], ['ledger', 'Ledger and Backup']];
-    var html = '<div class="admin-head"><img src="logo-192.png" alt="">' +
+    var html = '<div class="admin-panel"><div class="admin-head"><img src="logo-192.png" alt="">' +
       '<div class="grow"><h1>Admin panel</h1><div class="small muted">' +
       (SUPABASE_MODE ? 'Supabase database connected — all user data is here.'
         : 'Local preview mode — data is only in this browser. To go live for everyone, add Supabase following the README.') +
       '</div></div>' +
       (SUPABASE_MODE ? '' : '<button class="btn plain small-btn" data-action="admin-logout">Leave panel</button>') +
       '</div>';
-    html += '<div class="chips">' + tabs.map(function (t) {
+    html += '<div class="admin-tabs-wrap"><div class="chips admin-tabs" ' +
+      'role="tablist" aria-label="Admin sections">' + tabs.map(function (t) {
       var badge = '';
       if (t[0] === 'withdraws' && S.admin.stats.pendingWithdraws) badge = ' (' + S.admin.stats.pendingWithdraws + ')';
       if (t[0] === 'proof' && S.admin.stats.pendingProofs) badge = ' (' + S.admin.stats.pendingProofs + ')';
@@ -2547,7 +2848,7 @@
       if (t[0] === 'plans' && S.admin.stats.pendingPlanOrders) badge = ' (' + S.admin.stats.pendingPlanOrders + ')';
       if (t[0] === 'gift' && S.admin.stats.pendingGiftOrders) badge = ' (' + S.admin.stats.pendingGiftOrders + ')';
       return '<button class="chip' + (adminTab === t[0] ? ' active' : '') + '" data-action="admin-tab" data-tab="' + t[0] + '">' + t[1] + badge + '</button>';
-    }).join('') + '</div>';
+    }).join('') + '</div><span class="admin-tabs-cue" aria-hidden="true">Scroll ›</span></div>';
     if (adminTab === 'dashboard') html += adminDashboard();
     else if (adminTab === 'withdraws') html += adminWithdraws();
     else if (adminTab === 'users') html += adminUsers();
@@ -2573,7 +2874,7 @@
     else if (adminTab === 'reports') html += adminReports();
     else if (adminTab === 'settings') html += adminSettings();
     else if (adminTab === 'ledger') html += adminLedger();
-    return html;
+    return html + '</div>';
   }
 
   function statCard(n, t) {
@@ -2638,13 +2939,16 @@
         ? '<div class="row"><button class="btn small-btn" data-action="plan-approve" data-id="' + o.id + '">Approve</button>' +
           '<button class="btn danger small-btn" data-action="plan-reject" data-id="' + o.id + '">Reject</button></div>' : '';
       return '<div class="list-row"><div class="grow"><div class="title">' +
-        esc(o.userName || '') + ' — ' + planName(o.plan) + ' plan, ' + money(o.amount) + '</div>' +
-        '<div class="small muted">Sent from: ' + esc(o.senderNumber) + ' • TrxID: <b>' + esc(o.trxId) +
+        esc(o.userName || '') + ' — ' + planName(o.plan) + ' plan, ' + money(o.amount) +
+        ' ' + planChip(o.plan) + '</div>' +
+        '<div class="small muted">Paid via <b>' + esc(o.method || 'bKash') +
+        '</b> • Sent from: ' + esc(o.senderNumber) + ' • TrxID: <b>' + esc(o.trxId) +
         '</b> • ' + fmtDate(o.createdAt) + '</div></div>' + badge + actions + '</div>';
     }
     return '<div class="card"><h3>Plan orders (' + pending.length + ' pending)</h3>' +
-      '<p class="muted small">First check your own ' + esc(S.settings.planPaymentMethod || 'bKash') +
-      ' app to match the TrxID and confirm the money arrived, then approve — the plan will start immediately.</p>' +
+      '<p class="muted small">First check your own bKash/Nagad app (the method is ' +
+      'shown on each order) to match the TrxID and confirm the money arrived, ' +
+      'then approve — the plan will start immediately.</p>' +
       (orders.length ? orders.map(row).join('')
         : '<div class="empty"><div class="big">No plan orders</div></div>') + '</div>';
   }
@@ -2662,7 +2966,7 @@
           esc(target.name) + ' — current balance ' + money(target.balance) +
           '. Enter a positive number to add, a negative number to deduct (e.g. -20).</div>' +
           '<input type="hidden" name="userId" value="' + target.id + '">' +
-          '<div class="form-grid"><label class="field">Amount (Tk)<input type="number" name="amount" required step="any" placeholder="50"></label>' +
+          '<div class="form-grid"><label class="field">Amount (৳)<input type="number" name="amount" required step="any" placeholder="50"></label>' +
           '<label class="field">Reason<input type="text" name="reason" placeholder="e.g. Festival bonus"></label></div>' +
           '<div class="row"><button class="btn small-btn" type="submit">Update balance</button>' +
           '<button class="btn plain small-btn" type="button" data-action="adjust-cancel">Cancel</button></div></form>';
@@ -2677,7 +2981,7 @@
           '<td><b>' + money(u.balance) + '</b></td><td>' + money(u.totalEarned) + '</td>' +
           '<td>' + esc(u.referralCode) + '</td>' +
           '<td>' + (u.plan && u.plan !== 'free' && u.planExpiresAt && new Date(u.planExpiresAt) > new Date()
-            ? '<span class="badge gold">' + planName(u.plan) + '</span><br><span class="small muted">' +
+            ? planChip(u.plan) + '<br><span class="small muted">' +
               fmtDate(u.planExpiresAt) + '</span>'
             : '<span class="badge">Free</span>') +
           '<div class="row" style="margin-top:6px"><select id="planSet-' + u.id + '">' +
@@ -2766,7 +3070,7 @@
       '<label class="field">Link<input type="url" name="url" required value="' + esc(editing ? editing.url : '') + '" placeholder="https://..."></label>' +
       '<div class="form-grid">' +
       '<label class="field">Wait time (seconds)<input type="number" name="seconds" required min="3" max="600" value="' + (editing ? editing.seconds : (isAd ? 30 : 20)) + '"></label>' +
-      '<label class="field">Reward (Tk)<input type="number" name="reward" required min="0.5" step="any" value="' + (editing ? editing.reward : (isAd ? 1 : 5)) + '"></label>' +
+      '<label class="field">Reward (৳)<input type="number" name="reward" required min="0.5" step="any" value="' + (editing ? editing.reward : (isAd ? 1 : 5)) + '"></label>' +
       '<label class="field">Status<select name="active"><option value="1"' + (!editing || editing.active ? ' selected' : '') + '>On</option>' +
       '<option value="0"' + (editing && !editing.active ? ' selected' : '') + '>Off</option></select></label></div>' +
       '<div class="row"><button class="btn small-btn" type="submit">' + (editing ? 'Save' : 'Add task') + '</button>' +
@@ -2775,7 +3079,7 @@
     html += '<div class="card"><h3>All tasks (' + tasks.length + ')</h3>' +
       (tasks.length ? tasks.map(function (t) {
         return '<div class="list-row"><div class="grow"><div class="title">' + esc(t.title) + '</div>' +
-          '<div class="small muted">' + esc(t.url) + '<br>' + t.seconds + ' seconds • ' + money(t.reward) + (t.active ? '' : ' • Off') + '</div></div>' +
+          '<div class="small muted">' + esc(t.url) + '<br>' + plural(t.seconds, 'second') + ' • ' + money(t.reward) + (t.active ? '' : ' • Off') + '</div></div>' +
           '<div class="row"><button class="btn plain small-btn" data-action="task-edit" data-kind="' + kind + '" data-id="' + t.id + '">Edit</button>' +
           '<button class="btn danger small-btn" data-action="task-delete" data-kind="' + kind + '" data-id="' + t.id + '">Delete</button></div></div>';
       }).join('') : '<div class="empty"><div class="big">No tasks yet</div>Add the first task using the form above.</div>') + '</div>';
@@ -2808,7 +3112,7 @@
       '<label class="field">' + (isSearch ? 'Target website link' : 'Link') + '<input type="url" name="url" required value="' + esc(editing ? editing.url : '') + '" placeholder="https://..."></label>' +
       '<div class="form-grid">' +
       '<label class="field">Wait time (seconds)<input type="number" name="seconds" required min="3" max="600" value="' + (editing ? editing.seconds : 20) + '"></label>' +
-      '<label class="field">Reward (Tk)<input type="number" name="reward" required min="0.5" step="any" value="' + (editing ? editing.reward : 2) + '"></label>' +
+      '<label class="field">Reward (৳)<input type="number" name="reward" required min="0.5" step="any" value="' + (editing ? editing.reward : 2) + '"></label>' +
       (isSocial
         ? '<label class="field">How often can it be claimed<select name="repeatMode">' +
           '<option value="once"' + (editing && editing.repeatMode === 'once' ? ' selected' : '') + '>Once only</option>' +
@@ -2823,7 +3127,7 @@
       (tasks.length ? tasks.map(function (t) {
         return '<div class="list-row"><div class="grow"><div class="title">' +
           (t.platform ? esc(t.platform) + ' — ' : '') + esc(t.title) + '</div>' +
-          '<div class="small muted">' + esc(t.url) + '<br>' + t.seconds + ' seconds • ' + money(t.reward) +
+          '<div class="small muted">' + esc(t.url) + '<br>' + plural(t.seconds, 'second') + ' • ' + money(t.reward) +
           (isSocial ? (t.repeatMode === 'once' ? ' • Once only' : ' • Daily') : ' • ' + (t.dailyLimit || 1) + ' per day') +
           (t.active ? '' : ' • Off') + '</div></div>' +
           '<div class="row"><button class="btn plain small-btn" data-action="task-edit" data-kind="' + kind + '" data-id="' + t.id + '">Edit</button>' +
@@ -2862,7 +3166,7 @@
       }).join('') + '</select></label>' +
       '<label class="field">Reading time (seconds)<input type="number" name="seconds" required min="3" max="600" value="' +
       (editing ? editing.seconds : 30) + '"></label>' +
-      '<label class="field">Reward (Tk)<input type="number" name="reward" required min="0.5" step="any" value="' +
+      '<label class="field">Reward (৳)<input type="number" name="reward" required min="0.5" step="any" value="' +
       (editing ? editing.reward : 2) + '"></label>' +
       '<label class="field">How often<select name="repeatMode">' +
       '<option value="daily"' + (!editing || editing.repeatMode !== 'once' ? ' selected' : '') + '>Daily</option>' +
@@ -2879,8 +3183,8 @@
     html += '<div class="card"><h3>All articles (' + arts.length + ')</h3>' +
       (arts.length ? arts.map(function (a) {
         return '<div class="list-row"><div class="grow"><div class="title">' +
-          esc(a.title) + '</div><div class="small muted">' + a.seconds +
-          ' seconds • ' + money(a.reward) +
+          esc(a.title) + '</div><div class="small muted">' +
+          plural(a.seconds, 'second') + ' • ' + money(a.reward) +
           (a.repeatMode === 'once' ? ' • Once only' : ' • ' + (a.dailyLimit || 1) + ' per day') +
           (a.active ? '' : ' • Off') + '</div></div>' +
           '<div class="row"><button class="btn plain small-btn" data-action="article-edit" data-id="' + a.id + '">Edit</button>' +
@@ -2937,11 +3241,11 @@
       '<form data-form="gift-admin"><input type="hidden" name="id" value="' +
       (editing ? editing.id : '') + '">' +
       '<label class="field">Gift name<input type="text" name="name" required value="' +
-      esc(editing ? editing.name : '') + '" placeholder="e.g. 20 Tk mobile recharge"></label>' +
+      esc(editing ? editing.name : '') + '" placeholder="e.g. ৳ 20 mobile recharge"></label>' +
       '<label class="field">Description<textarea name="description" rows="2" maxlength="1000">' +
       esc(editing ? editing.description : '') + '</textarea></label>' +
       '<div class="form-grid">' +
-      '<label class="field">Price (Tk)<input type="number" name="price" required min="0.5" step="any" value="' +
+      '<label class="field">Price (৳)<input type="number" name="price" required min="0.5" step="any" value="' +
       (editing ? editing.price : 25) + '"></label>' +
       '<label class="field">Stock<input type="number" name="stock" required min="0" value="' +
       (editing ? editing.stock : 10) + '"></label>' +
@@ -2987,7 +3291,7 @@
       '<div class="form-grid">' +
       '<label class="field">Code<input type="text" name="code" required value="' + esc(editing ? editing.code : '') +
       '" placeholder="e.g. WELCOME50" style="text-transform:uppercase"></label>' +
-      '<label class="field">Bonus (Tk)<input type="number" name="amount" required min="0.5" step="any" value="' + (editing ? editing.amount : 5) + '"></label>' +
+      '<label class="field">Bonus (৳)<input type="number" name="amount" required min="0.5" step="any" value="' + (editing ? editing.amount : 5) + '"></label>' +
       '<label class="field">Maximum uses <span class="hint">(0 = unlimited)</span>' +
       '<input type="number" name="maxUses" required min="0" value="' + (editing ? editing.maxUses : 100) + '"></label>' +
       '<label class="field">Expiry date <span class="hint">(blank = no expiry)</span>' +
@@ -3020,7 +3324,7 @@
       '<label class="field">Instructions<textarea name="instructions" rows="2" maxlength="1000">' +
       esc(editing ? editing.instructions : '') + '</textarea></label>' +
       '<div class="form-grid">' +
-      '<label class="field">Reward (Tk)<input type="number" name="reward" required min="0.5" step="any" value="' + (editing ? editing.reward : 10) + '"></label>' +
+      '<label class="field">Reward (৳)<input type="number" name="reward" required min="0.5" step="any" value="' + (editing ? editing.reward : 10) + '"></label>' +
       '<label class="field">Status<select name="active"><option value="1"' + (!editing || editing.active ? ' selected' : '') + '>On</option>' +
       '<option value="0"' + (editing && !editing.active ? ' selected' : '') + '>Off</option></select></label></div>' +
       '<div class="row"><button class="btn small-btn" type="submit">' + (editing ? 'Save' : 'Add task') + '</button>' +
@@ -3047,7 +3351,10 @@
           '<div class="small muted">' + esc(s.userPhone || '') + ' • ' + fmtDate(s.createdAt) + '</div>' +
           (s.proofText ? '<div class="small">' + esc(s.proofText) + '</div>' : '') +
           (s.proofUrl ? '<div class="small"><a href="' + esc(s.proofUrl) + '" target="_blank" rel="noopener">Open proof link</a></div>' : '') +
-          (s.proofImage ? '<div><img src="' + s.proofImage + '" alt="Proof screenshot" class="proof-img"></div>' : '') +
+          (s.proofImage &&
+            /^data:image\/(png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(s.proofImage)
+            ? '<div><img src="' + esc(s.proofImage) +
+              '" alt="Proof screenshot" class="proof-img"></div>' : '') +
           (s.adminNote ? '<div class="small muted">Note: ' + esc(s.adminNote) + '</div>' : '') +
           '</div>' + badge + actions + '</div>';
       }).join('') : '<div class="empty"><div class="big">No one has submitted proof yet</div></div>') + '</div>';
@@ -3061,11 +3368,11 @@
       return list && list.length ? list.map(function (r) {
         return '<div class="list-row"><span class="rank">' + r.rank + '</span>' +
           '<div class="grow"><div class="title">' + esc(r.name) + '</div></div>' +
-          '<b>' + r.points + ' points</b></div>';
+          '<b>' + plural(r.points, 'point') + '</b></div>';
       }).join('') : '<p class="muted">No one answered correctly.</p>';
     }
     var html = '<div class="card"><h3>Weekly quiz contest</h3>' +
-      '<p class="muted small">Mon–Sun (Dhaka time), correct answer = 1 point. On equal points, the user who got there first ranks higher. ' +
+      '<p class="muted small">Mon–Sun (Dhaka time), correct answer = ' + plural(1, 'point') + '. On equal points, the user who got there first ranks higher. ' +
       'Prizes: 1st ' + money(S.settings.contestPrize1) + ', 2nd ' + money(S.settings.contestPrize2) +
       ', 3rd ' + money(S.settings.contestPrize3) + ' (can be changed in Settings).</p>' +
       '<h4>Current week (from ' + esc(cur.weekStart || '') + ')</h4>' + rows(cur.standings) +
@@ -3081,7 +3388,7 @@
       html += '<div class="card"><h3>Awarded prizes</h3>' + c.awards.map(function (a) {
         return '<div class="list-row"><div class="grow"><div class="title">' + esc(a.userName || '') +
           ' — ' + a.rank + '</div><div class="small muted">Week ' + esc(a.weekStart) +
-          ' • ' + a.points + ' points • ' + fmtDate(a.createdAt) + '</div></div>' +
+          ' • ' + plural(a.points, 'point') + ' • ' + fmtDate(a.createdAt) + '</div></div>' +
           '<b>' + money(a.amount) + '</b></div>';
       }).join('') + '</div>';
     }
@@ -3135,7 +3442,7 @@
       html += '<div class="card"><h3>Previous draws</h3>' + ld.draws.map(function (d) {
         return '<div class="list-row"><div class="grow"><div class="title">' +
           esc(d.userName || '') + '</div><div class="small muted">Week ' +
-          esc(d.weekStart) + ' • ' + d.tickets + '/' + d.totalTickets + ' tickets • ' +
+          esc(d.weekStart) + ' • ' + d.tickets + '/' + plural(d.totalTickets, 'ticket') + ' • ' +
           fmtDate(d.createdAt) + '</div></div><b>' + money(d.amount) + '</b></div>';
       }).join('') + '</div>';
     }
@@ -3173,8 +3480,8 @@
     var barW = Math.min(16, groupW / 4);
     var series = [
       ['newUsers', '#1F9D74', 'New users'],
-      ['earned', '#C9A227', 'Rewards paid (Tk)'],
-      ['withdrawn', '#B03A2E', 'Payments (Tk)']
+      ['earned', '#C9A227', 'Rewards paid (৳)'],
+      ['withdrawn', '#B03A2E', 'Payments (৳)']
     ];
     var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" class="report-chart" role="img" aria-label="Report chart for the last 7 days">';
     svg += '<line x1="' + pad + '" y1="' + (H - 28) + '" x2="' + (W - pad) + '" y2="' + (H - 28) + '" style="stroke:var(--line)"/>';
@@ -3212,94 +3519,112 @@
   }
   function adminSettings() {
     var s = S.settings;
+    var FIELD_LIMITS = { quizDailyFree: [1, 50], quizDailyPlus: [1, 50],
+      quizDailyPro: [1, 50], quizDailyPremium: [1, 50],
+      quizDailyUltra: [1, 50], referralCommissionPercent: [0, 50],
+      referralCommission2Percent: [0, 20], campaignBonusPercent: [0, 100],
+      planPlusBonusPercent: [0, 200], planProBonusPercent: [0, 200],
+      planPremiumBonusPercent: [0, 200], planUltraBonusPercent: [0, 200],
+      planDurationDays: [1, 3650], welcomeDays: [1, 365],
+      missionQuizTarget: [0, 50] };
     function numField(name, label, val, step) {
-      return '<label class="field">' + label + '<input type="number" name="' + name + '" value="' + val +
-        '" min="0" step="' + (step || 'any') + '" required></label>';
+      var lim = FIELD_LIMITS[name] || [0, null];
+      return '<label class="field">' + label +
+        '<input type="number" name="' + name + '" value="' +
+        (val == null || isNaN(Number(val)) ? 0 : val) +
+        '" min="' + lim[0] + '"' +
+        (lim[1] != null ? ' max="' + lim[1] + '"' : '') +
+        ' step="' + (step || 'any') + '" required></label>';
     }
-    return '<div class="card"><h3>App settings</h3>' +
+    return '<div class="card admin-settings"><h3>App settings</h3>' +
       '<p class="muted small">Daily task limits and the daily earning cap below are the Free-plan (base) values — plan users get more: Plus x1.5, Pro x2, Premium x2.5, Ultra x3 (rounded up). Quiz has its own per-plan limits.</p>' +
-      '<form data-form="settings"><div class="form-grid">' +
-      numField('referralBonus', 'Referral bonus (Tk)', s.referralBonus) +
-      numField('firstWithdrawMin', 'First withdraw minimum (Tk)', s.firstWithdrawMin == null ? 20 : s.firstWithdrawMin) +
-      numField('minWithdraw', 'Minimum withdraw (Tk)', s.minWithdraw) +
-      numField('quizReward', 'Quiz per correct answer (Tk)', s.quizReward) +
-      numField('quizDailyLimit', 'Max quiz questions per day (legacy)', s.quizDailyLimit, '1') +
+      '<form data-form="settings">' +
+      '<details class="admin-settings-section" open>' +
+      '<summary>Rewards, limits, contests and plan prices</summary>' +
+      '<div class="form-grid">' +
+      numField('referralBonus', 'Referral bonus (৳)', s.referralBonus) +
+      numField('firstWithdrawMin', 'First withdraw minimum (৳)', s.firstWithdrawMin == null ? 20 : s.firstWithdrawMin) +
+      numField('minWithdraw', 'Minimum withdraw (৳)', s.minWithdraw) +
+      numField('quizReward', 'Quiz per correct answer (৳)', s.quizReward) +
       numField('quizDailyFree', 'Daily quizzes — Free plan', s.quizDailyFree == null ? 10 : s.quizDailyFree, '1') +
       numField('quizDailyPlus', 'Daily quizzes — Plus plan', s.quizDailyPlus == null ? 15 : s.quizDailyPlus, '1') +
       numField('quizDailyPro', 'Daily quizzes — Pro plan', s.quizDailyPro == null ? 20 : s.quizDailyPro, '1') +
       numField('quizDailyPremium', 'Daily quizzes — Premium plan', s.quizDailyPremium == null ? 25 : s.quizDailyPremium, '1') +
       numField('quizDailyUltra', 'Daily quizzes — Ultra plan', s.quizDailyUltra == null ? 30 : s.quizDailyUltra, '1') +
       (s.quizRewardMedium != null
-        ? numField('quizRewardMedium', 'Quiz Medium reward (Tk)', s.quizRewardMedium) : '') +
+        ? numField('quizRewardMedium', 'Quiz Medium reward (৳)', s.quizRewardMedium) : '') +
       (s.quizRewardHard != null
-        ? numField('quizRewardHard', 'Quiz Hard reward (Tk)', s.quizRewardHard) : '') +
+        ? numField('quizRewardHard', 'Quiz Hard reward (৳)', s.quizRewardHard) : '') +
       numField('adDailyLimit', 'Max ads per day', s.adDailyLimit, '1') +
       numField('spinDailyLimit', 'Max spins per day', s.spinDailyLimit, '1') +
-      numField('checkinReward', 'Daily check-in (Tk)', s.checkinReward) +
-      numField('checkinStreakBonus', '7-day check-in streak bonus (Tk)', s.checkinStreakBonus) +
-      numField('missionBonus', 'Daily mission bonus (Tk)', s.missionBonus) +
+      numField('checkinReward', 'Daily check-in (৳)', s.checkinReward) +
+      numField('checkinStreakBonus', '7-day check-in streak bonus (৳)', s.checkinStreakBonus) +
+      numField('missionBonus', 'Daily mission bonus (৳)', s.missionBonus) +
       numField('missionQuizTarget', 'Mission quiz target', s.missionQuizTarget, '1') +
       numField('missionSpinTarget', 'Mission spin target', s.missionSpinTarget, '1') +
       numField('scratchDailyLimit', 'Scratch cards per day', s.scratchDailyLimit, '1') +
-      numField('levelBonus', 'Bonus per level (Tk)', s.levelBonus) +
+      numField('levelBonus', 'Bonus per level (৳)', s.levelBonus) +
       numField('referralCommissionPercent', 'Referral commission (%) — max 50', s.referralCommissionPercent) +
-      numField('contestPrize1', 'Quiz contest 1st prize (Tk)', s.contestPrize1) +
-      numField('contestPrize2', 'Quiz contest 2nd prize (Tk)', s.contestPrize2) +
-      numField('contestPrize3', 'Quiz contest 3rd prize (Tk)', s.contestPrize3) +
+      numField('contestPrize1', 'Quiz contest 1st prize (৳)', s.contestPrize1) +
+      numField('contestPrize2', 'Quiz contest 2nd prize (৳)', s.contestPrize2) +
+      numField('contestPrize3', 'Quiz contest 3rd prize (৳)', s.contestPrize3) +
       numField('referralCommission2Percent', 'Level 2 referral commission (%) — max 20', s.referralCommission2Percent == null ? 2 : s.referralCommission2Percent) +
-      numField('luckyDrawPrize', 'Lucky draw prize (Tk)', s.luckyDrawPrize == null ? 200 : s.luckyDrawPrize) +
+      numField('luckyDrawPrize', 'Lucky draw prize (৳)', s.luckyDrawPrize == null ? 200 : s.luckyDrawPrize) +
       numField('mysteryDailyLimit', 'Mystery boxes per day', s.mysteryDailyLimit == null ? 1 : s.mysteryDailyLimit, '1') +
-      numField('mysteryMaxPrize', 'Mystery box top prize (Tk)', s.mysteryMaxPrize == null ? 10 : s.mysteryMaxPrize) +
-      numField('mathReward', 'Math task reward (Tk)', s.mathReward == null ? 0.5 : s.mathReward) +
+      numField('mysteryMaxPrize', 'Mystery box top prize (৳)', s.mysteryMaxPrize == null ? 10 : s.mysteryMaxPrize) +
+      numField('mathReward', 'Math task reward (৳)', s.mathReward == null ? 0.5 : s.mathReward) +
       numField('mathDailyLimit', 'Math tasks per day', s.mathDailyLimit == null ? 10 : s.mathDailyLimit, '1') +
-      numField('hourlyBonus', 'Hourly bonus (Tk)', s.hourlyBonus == null ? 0.5 : s.hourlyBonus) +
+      numField('hourlyBonus', 'Hourly bonus (৳)', s.hourlyBonus == null ? 0.5 : s.hourlyBonus) +
       numField('hourlyDailyLimit', 'Max hourly bonuses per day', s.hourlyDailyLimit == null ? 8 : s.hourlyDailyLimit, '1') +
-      numField('memoryReward', 'Memory game reward (Tk)', s.memoryReward == null ? 1 : s.memoryReward) +
+      numField('memoryReward', 'Memory game reward (৳)', s.memoryReward == null ? 1 : s.memoryReward) +
       numField('memoryDailyLimit', 'Memory games per day', s.memoryDailyLimit == null ? 3 : s.memoryDailyLimit, '1') +
       numField('campaignBonusPercent', 'Campaign extra bonus (%) — max 100', s.campaignBonusPercent == null ? 10 : s.campaignBonusPercent) +
-      numField('planPlusPrice', 'Plus plan price (Tk)', s.planPlusPrice == null ? 99 : s.planPlusPrice) +
+      numField('planPlusPrice', 'Plus plan price (৳)', s.planPlusPrice == null ? 99 : s.planPlusPrice) +
       numField('planPlusBonusPercent', 'Plus plan bonus (%)', s.planPlusBonusPercent == null ? 10 : s.planPlusBonusPercent) +
-      numField('planProPrice', 'Pro plan price (Tk)', s.planProPrice == null ? 199 : s.planProPrice) +
+      numField('planProPrice', 'Pro plan price (৳)', s.planProPrice == null ? 199 : s.planProPrice) +
       numField('planProBonusPercent', 'Pro plan bonus (%)', s.planProBonusPercent == null ? 25 : s.planProBonusPercent) +
-      numField('planPremiumPrice', 'Premium plan price (Tk)', s.planPremiumPrice == null ? 399 : s.planPremiumPrice) +
+      numField('planPremiumPrice', 'Premium plan price (৳)', s.planPremiumPrice == null ? 399 : s.planPremiumPrice) +
       numField('planPremiumBonusPercent', 'Premium plan bonus (%)', s.planPremiumBonusPercent == null ? 50 : s.planPremiumBonusPercent) +
-      numField('planUltraPrice', 'Ultra plan price (Tk)', s.planUltraPrice == null ? 799 : s.planUltraPrice) +
+      numField('planUltraPrice', 'Ultra plan price (৳)', s.planUltraPrice == null ? 799 : s.planUltraPrice) +
       numField('planUltraBonusPercent', 'Ultra plan bonus (%)', s.planUltraBonusPercent == null ? 100 : s.planUltraBonusPercent) +
       numField('planDurationDays', 'Plan duration (days)', s.planDurationDays == null ? 30 : s.planDurationDays, '1') +
-      numField('dailyEarningCap', 'Daily earning cap (Tk) — 0 means no cap', s.dailyEarningCap == null ? 100 : s.dailyEarningCap) +
+      numField('dailyEarningCap', 'Daily earning cap (৳) — 0 means no cap', s.dailyEarningCap == null ? 100 : s.dailyEarningCap) +
       numField('withdrawMinAccountDays', 'Account age before withdraw (days) — 0 turns off', s.withdrawMinAccountDays == null ? 2 : s.withdrawMinAccountDays, '1') +
       numField('withdrawMinReferrals', 'Minimum successful referrals to withdraw — 0 turns off', s.withdrawMinReferrals == null ? 0 : s.withdrawMinReferrals, '1') +
       numField('withdrawCooldownDays', 'Gap between withdraws (days) — 0 turns off', s.withdrawCooldownDays == null ? 7 : s.withdrawCooldownDays, '1') +
       numField('taskCooldownSeconds', 'Gap between tasks (seconds) — 0 turns off', s.taskCooldownSeconds == null ? 10 : s.taskCooldownSeconds, '1') +
       numField('quizWrongLimit', 'Max wrong quiz answers per day — 0 turns off', s.quizWrongLimit == null ? 3 : s.quizWrongLimit, '1') +
-      numField('refContestPrize1', 'Referral contest 1st prize (Tk)', s.refContestPrize1 == null ? 300 : s.refContestPrize1) +
-      numField('refContestPrize2', 'Referral contest 2nd prize (Tk)', s.refContestPrize2 == null ? 150 : s.refContestPrize2) +
-      numField('refContestPrize3', 'Referral contest 3rd prize (Tk)', s.refContestPrize3 == null ? 75 : s.refContestPrize3) +
-      numField('welcomeBonus', 'Welcome bonus (Tk)', s.welcomeBonus == null ? 20 : s.welcomeBonus) +
+      numField('refContestPrize1', 'Referral contest 1st prize (৳)', s.refContestPrize1 == null ? 300 : s.refContestPrize1) +
+      numField('refContestPrize2', 'Referral contest 2nd prize (৳)', s.refContestPrize2 == null ? 150 : s.refContestPrize2) +
+      numField('refContestPrize3', 'Referral contest 3rd prize (৳)', s.refContestPrize3 == null ? 75 : s.refContestPrize3) +
+      numField('welcomeBonus', 'Welcome bonus (৳)', s.welcomeBonus == null ? 20 : s.welcomeBonus) +
       numField('welcomeDays', 'Welcome tasks window (days)', s.welcomeDays == null ? 7 : s.welcomeDays, '1') +
-      numField('shareReward', 'Daily share reward (Tk)', s.shareReward == null ? 1 : s.shareReward) +
-      numField('birthdayBonus', 'Birthday bonus (Tk)', s.birthdayBonus == null ? 10 : s.birthdayBonus) +
-      numField('captchaReward', 'Captcha task reward (Tk)', s.captchaReward == null ? 0.5 : s.captchaReward) +
+      numField('shareReward', 'Daily share reward (৳)', s.shareReward == null ? 1 : s.shareReward) +
+      numField('birthdayBonus', 'Birthday bonus (৳)', s.birthdayBonus == null ? 10 : s.birthdayBonus) +
+      numField('captchaReward', 'Captcha task reward (৳)', s.captchaReward == null ? 0.5 : s.captchaReward) +
       numField('captchaDailyLimit', 'Captcha tasks per day', s.captchaDailyLimit == null ? 10 : s.captchaDailyLimit, '1') +
-      numField('wordReward', 'Word game reward (Tk)', s.wordReward == null ? 1 : s.wordReward) +
+      numField('wordReward', 'Word game reward (৳)', s.wordReward == null ? 1 : s.wordReward) +
       numField('wordDailyLimit', 'Word games per day', s.wordDailyLimit == null ? 5 : s.wordDailyLimit, '1') +
-      numField('trueFalseReward', 'True / False reward (Tk)', s.trueFalseReward == null ? 0.5 : s.trueFalseReward) +
+      numField('trueFalseReward', 'True / False reward (৳)', s.trueFalseReward == null ? 0.5 : s.trueFalseReward) +
       numField('trueFalseDailyLimit', 'True / False per day', s.trueFalseDailyLimit == null ? 10 : s.trueFalseDailyLimit, '1') +
-      numField('pictureReward', 'Picture quiz reward (Tk)', s.pictureReward == null ? 1 : s.pictureReward) +
+      numField('pictureReward', 'Picture quiz reward (৳)', s.pictureReward == null ? 1 : s.pictureReward) +
       numField('pictureDailyLimit', 'Picture quizzes per day', s.pictureDailyLimit == null ? 5 : s.pictureDailyLimit, '1') +
-      numField('typingReward', 'Typing task reward (Tk)', s.typingReward == null ? 1 : s.typingReward) +
+      numField('typingReward', 'Typing task reward (৳)', s.typingReward == null ? 1 : s.typingReward) +
       numField('typingDailyLimit', 'Typing tasks per day', s.typingDailyLimit == null ? 5 : s.typingDailyLimit, '1') +
-      numField('puzzleReward', 'Daily puzzle reward (Tk)', s.puzzleReward == null ? 5 : s.puzzleReward) +
+      numField('puzzleReward', 'Daily puzzle reward (৳)', s.puzzleReward == null ? 5 : s.puzzleReward) +
       numField('puzzleDailyAttempts', 'Daily puzzle attempts', s.puzzleDailyAttempts == null ? 3 : s.puzzleDailyAttempts, '1') +
-      numField('pollReward', 'Poll reward default (Tk)', s.pollReward == null ? 0.5 : s.pollReward) +
+      numField('pollReward', 'Poll reward default (৳)', s.pollReward == null ? 0.5 : s.pollReward) +
       numField('pollDailyLimit', 'Poll votes per day', s.pollDailyLimit == null ? 10 : s.pollDailyLimit, '1') +
-      '</div>' +
+      '</div></details>' +
+      '<details class="admin-settings-section" open>' +
+      '<summary>Plan payment, campaign, ticker and support</summary>' +
       '<div class="form-grid">' +
-      '<label class="field">Plan payment number <span class="hint">(your bKash/Nagad number — leave blank to keep plan purchases off)</span>' +
-      '<input type="tel" name="planPaymentNumber" maxlength="11" value="' + esc(s.planPaymentNumber || '') + '" placeholder="01XXXXXXXXX"></label>' +
-      '<label class="field">Plan payment method<select name="planPaymentMethod">' +
-      '<option value="bKash"' + (s.planPaymentMethod === 'Nagad' ? '' : ' selected') + '>bKash</option>' +
-      '<option value="Nagad"' + (s.planPaymentMethod === 'Nagad' ? ' selected' : '') + '>Nagad</option></select></label></div>' +
+      '<label class="field">Plan payment — bKash number <span class="hint">(users send plan money here; leave blank to turn bKash plan payment off)</span>' +
+      '<input type="tel" name="planBkashNumber" maxlength="11" inputmode="numeric" value="' +
+      esc(planPayNumbers().bKash) + '" placeholder="01XXXXXXXXX"></label>' +
+      '<label class="field">Plan payment — Nagad number <span class="hint">(leave blank to turn Nagad plan payment off; both blank = plan purchases off)</span>' +
+      '<input type="tel" name="planNagadNumber" maxlength="11" inputmode="numeric" value="' +
+      esc(planPayNumbers().Nagad) + '" placeholder="01XXXXXXXXX"></label></div>' +
       '<div class="form-grid">' +
       '<label class="field">Special campaign<select name="campaignEnabled">' +
       '<option value="0"' + (s.campaignEnabled ? '' : ' selected') + '>Off</option>' +
@@ -3333,7 +3658,7 @@
       (SUPABASE_MODE ? '' :
         '<label class="field">New admin password <span class="hint">(leave blank if you do not want to change it)</span>' +
         '<input type="password" name="newAdminPassword" autocomplete="new-password" placeholder="••••••••"></label>') +
-      '<button class="btn" type="submit">Save settings</button></form>' +
+      '</details><button class="btn admin-save-btn" type="submit">Save settings</button></form>' +
       '<p class="small muted mt">Database mode: <b>' + (SUPABASE_MODE ? 'Supabase connected' : 'Local preview') + '</b>' +
       (SUPABASE_MODE ? '' : ' — to go live for everyone, put the Supabase URL and anon key in config.js (see README-BN.md).') + '</p></div>';
   }
@@ -3374,6 +3699,7 @@
     else if (view === 'support') app.innerHTML = supportView();
     else if (view === 'plans') app.innerHTML = plansView();
     else app.innerHTML = homeView();
+    if (view === 'earn' && earnTab === 'scratch') initScratchCanvas();
     startCountdownTicker();
   }
   function bindAdminExtras() {
@@ -3418,13 +3744,24 @@
       return true;
     };
     if (hourlyEl) tickHourly();
+    var paintShareNow = function () {
+      var b = document.getElementById('shareClaimBtn');
+      if (b && shareRun) {
+        var r = Math.ceil(10 - (Date.now() - shareRun.startedAt) / 1000);
+        if (r <= 0) { b.disabled = false; b.textContent = 'Claim reward'; }
+        else { b.disabled = true; b.textContent = 'Please wait… ' + plural(r, 'second'); }
+      }
+    };
+    paintShareNow();
     countdownTimer = setInterval(function () {
       if (!tickHourly()) { clearInterval(countdownTimer); return; }
+      var pending = !!document.getElementById('hourlyCountdown');
       var aEl = document.getElementById('articleCountdown');
       if (aEl) {
         var aRemain = Math.ceil((Number(aEl.getAttribute('data-ready')) - Date.now()) / 1000);
         if (aRemain <= 0) { clearInterval(countdownTimer); render(); return; }
-        aEl.textContent = 'Please read… answers unlock in ' + aRemain + ' seconds';
+        pending = true;
+        aEl.textContent = 'Please read… answers unlock in ' + plural(aRemain, 'second');
       }
       var sBtn = document.getElementById('shareClaimBtn');
       if (sBtn && shareRun) {
@@ -3432,8 +3769,9 @@
         if (sRemain <= 0) {
           sBtn.disabled = false; sBtn.textContent = 'Claim reward';
         } else {
+          pending = true;
           sBtn.disabled = true;
-          sBtn.textContent = 'Please wait… ' + sRemain + ' seconds';
+          sBtn.textContent = 'Please wait… ' + plural(sRemain, 'second');
         }
       }
       var anyLeft = false;
@@ -3443,24 +3781,24 @@
         var remain = Math.ceil(run.seconds - (Date.now() - run.startedAt) / 1000);
         if (remain > 0) {
           anyLeft = true;
-          if (btn) { btn.disabled = true; btn.textContent = 'Please wait… ' + remain + ' seconds'; }
+          if (btn) { btn.disabled = true; btn.textContent = 'Please wait… ' + plural(remain, 'second'); }
         } else if (btn) {
           btn.disabled = false; btn.textContent = 'Claim reward';
         }
       });
-      if (!anyLeft) clearInterval(countdownTimer);
+      if (!anyLeft && !pending) clearInterval(countdownTimer);
     }, 500);
   }
 
   /* ---------------- quiz logic ---------------- */
   function startQuiz() {
+    clearTimeout(quizAdvanceTimer); quizAdvanceTimer = null;
     var doneIds = claimsToday('quiz').map(function (c) { return c.refId; });
     var pool = S.quizQuestions.filter(function (q) { return doneIds.indexOf(q.id) === -1; });
     var tierPool = pool.filter(function (q) {
       return (quizNormTier(q.difficulty) || 'easy') === quizTierInfo().tier;
     });
     if (tierPool.length) pool = tierPool;
-    // shuffle
     for (var i = pool.length - 1; i > 0; i--) {
       var j = Math.floor(Math.random() * (i + 1));
       var tmp = pool[i]; pool[i] = pool[j]; pool[j] = tmp;
@@ -3469,48 +3807,106 @@
     var queue = pool.slice(0, left).map(function (q) { return q.id; });
     if (!queue.length) { toast('All of today\'s questions are finished. Come back tomorrow.'); quizSession = null; render(); return; }
     quizSession = { queue: queue, index: 0, picked: null, correctOption: null,
-      lastCorrect: false, lastReward: 0, correctCount: 0, earned: 0 };
+      lastCorrect: false, lastReward: 0, correctCount: 0, earned: 0, busy: false };
     render();
     startQuizClock();
   }
-  function stopQuizClock() { clearInterval(quizTimer); quizTimer = null; }
+  function stopQuizClock() {
+    clearInterval(quizTimer); quizTimer = null;
+    clearTimeout(quizAdvanceTimer); quizAdvanceTimer = null;
+  }
   function startQuizClock() {
-    clearInterval(quizTimer);
-    if (!quizSession || quizSession.picked !== null || quizSession.index >= quizSession.queue.length) return;
-    var remain = 30;
+    clearInterval(quizTimer); quizTimer = null;
+    if (!quizSession || quizSession.picked !== null || quizSession.busy ||
+        quizSession.index >= quizSession.queue.length) return;
     var session = quizSession;
-    quizTimer = setInterval(function () {
-      if (quizSession !== session || view !== 'earn' || earnTab !== 'quiz') {
-        stopQuizClock(); return;
-      }
-      remain--;
+    var idx = session.index;
+    var deadline = Date.now() + 30000;
+    var paint = function () {
+      var remain = Math.max(0, Math.ceil((deadline - Date.now()) / 1000));
       var el = document.getElementById('quizClock');
-      if (el) el.textContent = remain + ' seconds';
-      if (remain <= 0) {
-        clearInterval(quizTimer);
-        toast('Time is up! You will not get a reward for this question.');
-        answerQuiz(-1);
+      if (el) el.textContent = plural(remain, 'second');
+      return remain;
+    };
+    paint();
+    quizTimer = setInterval(function () {
+      if (quizSession !== session || session.index !== idx ||
+          view !== 'earn' || earnTab !== 'quiz') {
+        clearInterval(quizTimer); quizTimer = null; return;
       }
-    }, 1000);
+      if (paint() <= 0) {
+        clearInterval(quizTimer); quizTimer = null;
+        answerQuiz(-1); // timeout counts as an answer, then feedback
+      }
+    }, 250);
+  }
+  /* One advance path for the Next button and the auto-advance timer.
+     The expected index is the token: whichever fires first advances,
+     the other sees a different index (or picked===null) and no-ops,
+     so a question can never be skipped or double-advanced. */
+  function advanceQuiz(expectedIndex) {
+    if (!quizSession || quizSession.picked === null || quizSession.busy) return;
+    if (expectedIndex !== undefined && quizSession.index !== expectedIndex) return;
+    clearTimeout(quizAdvanceTimer); quizAdvanceTimer = null;
+    quizSession.index++;
+    quizSession.picked = null;
+    quizSession.correctOption = null;
+    quizSession.lastCorrect = false;
+    quizSession.lastReward = 0;
+    quizSession.busy = false;
+    render();
+    startQuizClock(); // fresh 30s clock (no-op when finished)
   }
   function answerQuiz(option) {
-    if (!quizSession || quizSession.picked !== null) return;
-    clearInterval(quizTimer);
-    var qid = quizSession.queue[quizSession.index];
+    if (!quizSession || quizSession.picked !== null || quizSession.busy) return;
+    var session = quizSession;
+    var idx = session.index;
+    var qid = session.queue[idx];
+    session.busy = true;
+    clearInterval(quizTimer); quizTimer = null;
+    render(); // options disabled while the answer is in flight
     var done = function (res) {
-      quizSession.picked = option;
-      quizSession.correctOption = res.correctOption;
-      quizSession.lastCorrect = res.correct;
-      quizSession.lastReward = res.reward;
-      if (res.correct) { quizSession.correctCount++; quizSession.earned += res.reward; }
-      refresh().then(render);
+      if (quizSession !== session || session.index !== idx) return;
+      session.busy = false;
+      session.picked = option;
+      session.correctOption = res.correctOption;
+      session.lastCorrect = !!res.correct;
+      session.lastReward = res.reward || 0;
+      if (res.correct) {
+        session.correctCount++; session.earned += res.reward || 0;
+      }
+      applyResultBalance(res, res.correct ? res.reward : 0);
+      render(); // feedback first
+      clearTimeout(quizAdvanceTimer);
+      quizAdvanceTimer = setTimeout(function () {
+        advanceQuiz(idx);
+      }, 2500);
+      refresh().then(function () {
+        if (quizSession === session && session.index === idx &&
+            session.picked !== null) render();
+      }).catch(function () {
+        if (quizSession === session && session.index === idx &&
+            session.picked !== null) render();
+      });
+    };
+    var fail = function (err) {
+      // Never lose the question on an RPC/cooldown error: keep it
+      // unanswered, restart the full clock, and let the user retry.
+      if (quizSession !== session) return;
+      session.busy = false;
+      session.picked = null;
+      session.correctOption = null;
+      session.lastCorrect = false;
+      session.lastReward = 0;
+      toast(err && err.message ? err.message : 'Could not submit your answer. Please try again.');
+      if (session.index === idx) { render(); startQuizClock(); }
     };
     if (SUPABASE_MODE) {
       sbRpc('bd_answer_quiz', { p_question_id: qid, p_option: option })
-        .then(done).catch(function (e) { toast(e.message); });
+        .then(done).catch(fail);
     } else {
       var res = C.answerQuiz(db, S.user.id, qid, option);
-      if (!res.ok) { toast(res.error); quizSession = null; refreshAndRender(); return; }
+      if (!res.ok) { fail(new Error(res.error)); return; }
       saveLocalDb(); done(res);
     }
   }
@@ -3533,6 +3929,7 @@
     if (spinBusy) return;
     spinBusy = true; spinResult = ''; render();
     var apply = function (res) {
+      applyResultBalance(res, res.prize);
       var jitter = Math.floor(Math.random() * 25) - 12;
       spinRotation = C.spinFinalRotation(spinRotation, res.segmentIndex, jitter);
       var wheel = document.getElementById('wheel');
@@ -3540,7 +3937,8 @@
       setTimeout(function () {
         spinBusy = false;
         spinResult = 'Congratulations! ' + money(res.prize) + ' has been added to your balance.';
-        refreshAndRender();
+        if (view === 'earn' && earnTab === 'spin') refreshAndRender();
+        else refresh();
       }, 4400);
     };
     if (SUPABASE_MODE) {
@@ -3565,84 +3963,233 @@
       ? 'https://www.google.com/search?q=' +
         encodeURIComponent(task.platform || task.title)
       : task.url;
-    window.open(openUrl, '_blank', 'noopener');
+    if (!guard('task-start-' + taskId)) return;
+    var win = window.open('', '_blank');
     var begin = function (sessionId) {
-      taskRuns[taskId] = { startedAt: Date.now(), seconds: task.seconds, kind: kind, sessionId: sessionId || null };
+      unguard('task-start-' + taskId);
+      if (win) {
+        try { win.opener = null; win.location = openUrl; }
+        catch (e) { /* ignore */ }
+      } else window.open(openUrl, '_blank', 'noopener');
+      taskRuns[taskId] = { startedAt: Date.now(), seconds: task.seconds,
+        kind: kind, sessionId: sessionId || null };
       render();
-      toast('Wait ' + task.seconds + ' seconds, then claim.');
+      toast('Wait ' + plural(task.seconds, 'second') + ', then claim.');
+    };
+    var failStart = function (e) {
+      unguard('task-start-' + taskId);
+      if (win) { try { win.close(); } catch (err) { /* ignore */ } }
+      toast(e.message);
     };
     if (SUPABASE_MODE) {
       sbRpc('bd_start_task', { p_kind: kind, p_task_id: taskId })
         .then(function (res) { begin(res.sessionId); })
-        .catch(function (e) { toast(e.message); });
-    } else begin(null);
+        .catch(failStart);
+    } else {
+      var chk = C.canStartTimedTask
+        ? C.canStartTimedTask(db, S.user.id, kind, taskId) : { ok: true };
+      if (!chk.ok) { failStart(new Error(chk.error)); return; }
+      begin(null);
+    }
   }
   function claimTask(kind, taskId) {
     var run = taskRuns[taskId];
     if (!run) { toast('Start the task first.'); return; }
-    var finish = function (reward) {
+    if (!guard('task-claim-' + taskId)) return;
+    var finish = function (res) {
+      var reward = res && res.reward !== undefined ? res.reward : res;
+      unguard('task-claim-' + taskId);
       delete taskRuns[taskId];
+      applyResultBalance(res, reward);
       toast('Congratulations! ' + money(reward) + ' has been added to your balance.');
       refreshAndRender();
     };
     if (SUPABASE_MODE) {
       sbRpc('bd_claim_task', { p_session_id: run.sessionId })
-        .then(function (res) { finish(res.reward); })
-        .catch(function (e) { toast(e.message); });
+        .then(function (res) { finish(res); })
+        .catch(function (e) {
+          unguard('task-claim-' + taskId); toast(e.message);
+          var cb = document.getElementById('claim-' + taskId);
+          if (cb) { cb.disabled = false; cb.classList.remove('is-busy'); cb.textContent = 'Claim reward'; }
+        });
     } else {
       var res = C.claimTimedTask(db, S.user.id, kind, taskId, run.startedAt);
-      if (!res.ok) { toast(res.error); return; }
-      saveLocalDb(); finish(res.reward);
+      if (!res.ok) {
+        unguard('task-claim-' + taskId); toast(res.error);
+        var cb2 = document.getElementById('claim-' + taskId);
+        if (cb2) { cb2.disabled = false; cb2.classList.remove('is-busy'); cb2.textContent = 'Claim reward'; }
+        return;
+      }
+      saveLocalDb(); finish(res);
     }
   }
 
   function simpleEarn(rpcName, localFn, successMsg) {
+    if (!guard('earn-' + rpcName)) return;
+    var settle = function () { unguard('earn-' + rpcName); };
     if (SUPABASE_MODE) {
       sbRpc(rpcName, {}).then(function (res) {
+        settle();
+        applyResultBalance(res, res && res.reward);
         toast(typeof successMsg === 'function' ? successMsg(res) : successMsg);
         refreshAndRender();
-      }).catch(function (e) { toast(e.message); refreshAndRender(); });
+      }).catch(function (e) {
+        settle(); toast(e.message); refreshAndRender();
+      });
     } else {
       var res = localFn();
+      settle();
       if (!res.ok) { toast(res.error); refreshAndRender(); return; }
       saveLocalDb();
+      applyResultBalance(res, res.reward);
       toast(typeof successMsg === 'function' ? successMsg(res) : successMsg);
       refreshAndRender();
     }
   }
-  function doScratch() {
-    if (scratchBusy) return;
-    scratchBusy = true; scratchResult = null; render();
+  function resetScratch() {
+    scratchBusy = false; scratchResult = null;
+    scratchRevealed = false; scratchRevealOnReady = false;
+  }
+  function revealScratch() {
+    if (!scratchResult || scratchRevealed) return;
+    scratchRevealed = true;
+    toast(scratchResult.prize > 0
+      ? 'Congratulations! ' + money(scratchResult.prize) + ' has been added to your balance.'
+      : 'No prize this time.');
+    render();
+  }
+  function startScratchClaim(revealOnReady) {
+    if (scratchBusy || scratchResult) return;
+    scratchBusy = true; scratchRevealed = false;
+    scratchRevealOnReady = !!revealOnReady;
     var apply = function (res) {
-      setTimeout(function () {
-        scratchBusy = false;
-        scratchResult = { prize: res.prize };
-        toast(res.prize > 0 ? 'Congratulations! ' + money(res.prize) + ' has been added to your balance.'
-          : 'No prize this time.');
-        refreshAndRender();
-      }, 900);
+      scratchBusy = false;
+      scratchResult = { prize: res.prize };
+      applyResultBalance(res, res.prize);
+      // Update the prize layer in place so any cover already
+      // scratched off stays scratched; refresh state silently.
+      var prizeEl = document.getElementById('scratchPrize');
+      var subEl = document.getElementById('scratchPrizeSub');
+      if (prizeEl) prizeEl.textContent = money(res.prize);
+      if (subEl) subEl.textContent = res.prize > 0
+        ? 'Added to your balance' : 'No prize this time';
+      refresh().then(function () { renderTopbar(); }).catch(function () {});
+      if (scratchRevealOnReady) revealScratch();
+      else {
+        var btn = document.querySelector('[data-action="scratch"]');
+        if (btn) { btn.disabled = false; btn.textContent = 'Reveal prize'; }
+      }
+    };
+    var fail = function (err) {
+      // Reset the overlay so the user can try again.
+      resetScratch();
+      toast(err && err.message ? err.message : 'Scratch failed. Please try again.');
+      render();
     };
     if (SUPABASE_MODE) {
-      sbRpc('bd_scratch', {}).then(apply).catch(function (e) {
-        scratchBusy = false; toast(e.message); refreshAndRender();
-      });
+      sbRpc('bd_scratch', {}).then(apply).catch(fail);
     } else {
       var res = C.scratch(db, S.user.id);
-      if (!res.ok) { scratchBusy = false; toast(res.error); render(); return; }
-      saveLocalDb(); buildLocalState(); renderTopbar();
-      apply(res);
+      if (!res.ok) { fail(new Error(res.error)); return; }
+      saveLocalDb(); apply(res);
+    }
+  }
+  function doScratch() {
+    // Button fallback (accessibility / no canvas): claim + reveal.
+    if (scratchResult && !scratchRevealed) { revealScratch(); return; }
+    if (scratchBusy) { scratchRevealOnReady = true; render(); return; }
+    if (scratchResult && scratchRevealed) resetScratch();
+    render(); // fresh cover, then claim under it
+    startScratchClaim(true);
+  }
+  function initScratchCanvas() {
+    var canvas = document.getElementById('scratchCanvas');
+    if (!canvas || canvas.dataset.bound) return;
+    var ctx = null;
+    try { ctx = canvas.getContext('2d'); } catch (e) { ctx = null; }
+    if (!ctx) { canvas.style.display = 'none'; return; }
+    canvas.dataset.bound = '1';
+    var W = canvas.width, H = canvas.height;
+    var grad = ctx.createLinearGradient(0, 0, W, H);
+    grad.addColorStop(0, '#D99A06'); grad.addColorStop(0.55, '#B98200');
+    grad.addColorStop(1, '#8A6200');
+    ctx.fillStyle = grad; ctx.fillRect(0, 0, W, H);
+    ctx.fillStyle = 'rgba(255,255,255,.18)';
+    for (var x = 24; x < W; x += 48) {
+      for (var y = 24; y < H; y += 48) {
+        ctx.beginPath(); ctx.arc(x, y, 5, 0, Math.PI * 2); ctx.fill();
+      }
+    }
+    ctx.fillStyle = '#FFF7DE';
+    ctx.font = '700 44px sans-serif';
+    ctx.textAlign = 'center';
+    ctx.fillText('BD INCOME', W / 2, H / 2 - 8);
+    ctx.font = '600 30px sans-serif';
+    ctx.fillText('Scratch here', W / 2, H / 2 + 42);
+    var drawing = false, last = null, checks = 0;
+    function pos(ev) {
+      var r = canvas.getBoundingClientRect();
+      return {
+        x: (ev.clientX - r.left) * (W / Math.max(1, r.width)),
+        y: (ev.clientY - r.top) * (H / Math.max(1, r.height))
+      };
+    }
+    function erasedPercent() {
+      try {
+        var data = ctx.getImageData(0, 0, W, H).data;
+        var clear = 0, total = 0;
+        for (var i = 3; i < data.length; i += 64) {
+          total++;
+          if (data[i] < 128) clear++;
+        }
+        return total ? (clear / total) * 100 : 0;
+      } catch (e) { return 0; }
+    }
+    function maybeReveal() {
+      if (scratchResult && erasedPercent() >= 45) revealScratch();
+    }
+    canvas.addEventListener('pointerdown', function (ev) {
+      ev.preventDefault();
+      drawing = true; last = pos(ev);
+      try { canvas.setPointerCapture(ev.pointerId); } catch (e) {}
+      if (!scratchBusy && !scratchResult) startScratchClaim(false);
+      scratchAt(last);
+    });
+    canvas.addEventListener('pointermove', function (ev) {
+      if (!drawing) return;
+      ev.preventDefault();
+      var p = pos(ev);
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.lineWidth = 52; ctx.lineCap = 'round'; ctx.lineJoin = 'round';
+      ctx.beginPath();
+      ctx.moveTo(last.x, last.y); ctx.lineTo(p.x, p.y); ctx.stroke();
+      last = p;
+      if (++checks % 6 === 0) maybeReveal();
+    });
+    function endStroke(ev) {
+      if (!drawing) return;
+      drawing = false; last = null;
+      maybeReveal();
+    }
+    canvas.addEventListener('pointerup', endStroke);
+    canvas.addEventListener('pointercancel', endStroke);
+    function scratchAt(p) {
+      ctx.globalCompositeOperation = 'destination-out';
+      ctx.beginPath(); ctx.arc(p.x, p.y, 30, 0, Math.PI * 2); ctx.fill();
     }
   }
   function doMystery() {
     if (mysteryBusy) return;
     mysteryBusy = true; mysteryResult = null; render();
     var apply = function (res) {
+      applyResultBalance(res, res.prize);
       setTimeout(function () {
         mysteryBusy = false;
         mysteryResult = { prize: res.prize };
         toast(res.prize > 0 ? 'Congratulations! ' + money(res.prize) + ' has been added to your balance.'
           : 'No prize this time.');
-        refreshAndRender();
+        if (view === 'earn' && earnTab === 'mystery') refreshAndRender();
+        else refresh();
       }, 900);
     };
     if (SUPABASE_MODE) {
@@ -3673,6 +4220,7 @@
     if (!mathSession || !mathSession.challengeId) return;
     var apply = function (res) {
       mathSession = { result: res };
+      applyResultBalance(res, res.correct ? res.reward : 0);
       toast(res.correct ? 'Correct answer! ' + money(res.reward) + ' added.' : 'Wrong answer.');
       refreshAndRender();
     };
@@ -3689,12 +4237,12 @@
     clearTimeout(memoryTimer);
     var apply = function (res) {
       memorySession = { challengeId: res.challengeId, sequence: res.sequence,
-        phase: 'show', entered: '', result: null };
+        phase: 'show', entered: '', result: null, submitting: false };
       render();
       memoryTimer = setTimeout(function () {
         if (memorySession && memorySession.phase === 'show') {
           memorySession.phase = 'input';
-          render();
+          if (view === 'earn' && earnTab === 'memory') render();
         }
       }, 4000);
     };
@@ -3706,21 +4254,61 @@
       saveLocalDb(); apply(res);
     }
   }
+  /* Update the entered digits in place. A full render() per tap
+     replaced the pad DOM, so rapid taps landed on removed nodes
+     and digits were dropped. */
+  function paintMemoryEntered() {
+    if (!memorySession) return;
+    var entered = memorySession.entered || '';
+    var slots = document.querySelectorAll('#memorySlots span');
+    for (var i = 0; i < slots.length; i++) {
+      slots[i].textContent = entered[i] || '·';
+      slots[i].className = entered[i] ? 'filled' : '';
+    }
+    var label = document.getElementById('memoryEntered');
+    if (label) label.textContent = entered ? 'Entered: ' + entered : 'Entered: —';
+    var submit = document.getElementById('memorySubmit');
+    if (submit) {
+      submit.disabled = entered.length !== 5 || !!memorySession.submitting;
+      submit.textContent = memorySession.submitting
+        ? 'Checking…' : entered.length === 5
+          ? 'Submit ' + entered : 'Submit';
+    }
+  }
+  function scheduleMemorySubmit() {
+    clearTimeout(memoryTimer);
+    // Show the full 5-digit sequence briefly before auto-submit;
+    // Back/Clear within this window cancels it (see handlers).
+    memoryTimer = setTimeout(function () { submitMemoryUi(); }, 600);
+  }
   function submitMemoryUi() {
-    if (!memorySession || memorySession.phase !== 'input') return;
-    var entered = memorySession.entered;
-    var challengeId = memorySession.challengeId;
+    if (!memorySession || memorySession.phase !== 'input' ||
+        memorySession.submitting || (memorySession.entered || '').length !== 5) return;
+    clearTimeout(memoryTimer);
+    var session = memorySession;
+    session.submitting = true;
+    paintMemoryEntered();
+    var entered = session.entered;
+    var challengeId = session.challengeId;
     var apply = function (res) {
+      if (memorySession !== session) return;
       memorySession = { phase: 'done', result: res };
+      applyResultBalance(res, res.correct ? res.reward : 0);
       toast(res.correct ? 'Great! ' + money(res.reward) + ' added.' : 'That did not match.');
       refreshAndRender();
     };
+    var fail = function (err) {
+      if (memorySession !== session) return;
+      session.submitting = false;
+      toast(err && err.message ? err.message : 'Could not submit. Please try again.');
+      render(); // keep the entered digits; user can retry or clear
+    };
     if (SUPABASE_MODE) {
       sbRpc('bd_answer_memory', { p_challenge_id: challengeId, p_answer: entered })
-        .then(apply).catch(function (e) { toast(e.message); memorySession = null; refreshAndRender(); });
+        .then(apply).catch(fail);
     } else {
       var res = C.answerMemory(db, S.user.id, challengeId, entered);
-      if (!res.ok) { toast(res.error); memorySession = null; refreshAndRender(); return; }
+      if (!res.ok) { fail(new Error(res.error)); return; }
       saveLocalDb(); apply(res);
     }
   }
@@ -3740,9 +4328,11 @@
   }
   function answerChallengeUi(kind, value) {
     var session = challengeSessions[kind];
-    if (!session || !session.challengeId) return;
+    if (!session || !session.challengeId || session.busy) return;
+    session.busy = true;
     var apply = function (res) {
       challengeSessions[kind] = { result: res };
+      applyResultBalance(res, res.correct ? res.reward : 0);
       toast(res.correct ? 'Correct! ' + money(res.reward) + ' added.'
         : 'Wrong answer.');
       refreshAndRender();
@@ -3766,32 +4356,43 @@
     }
   }
   function answerPuzzleUi(value) {
+    if (!guard('puzzle-answer')) return;
     var apply = function (res) {
       puzzleResult = res;
+      applyResultBalance(res, res.correct ? res.reward : 0);
       toast(res.correct ? 'Correct! ' + money(res.reward) + ' added.'
         : 'That is not the answer.');
       refreshAndRender();
     };
     if (SUPABASE_MODE) {
-      sbRpc('bd_answer_puzzle', { p_answer: String(value) }).then(apply)
-        .catch(function (e) { toast(e.message); refreshAndRender(); });
+      sbRpc('bd_answer_puzzle', { p_answer: String(value) })
+        .then(function (res) { unguard('puzzle-answer'); apply(res); })
+        .catch(function (e) {
+          unguard('puzzle-answer'); toast(e.message); refreshAndRender();
+        });
     } else {
       var res = C.answerPuzzle(db, S.user.id, value);
+      unguard('puzzle-answer');
       if (!res.ok) { toast(res.error); refreshAndRender(); return; }
       saveLocalDb(); apply(res);
     }
   }
   function votePollUi(pollId, optionIndex) {
+    if (!guard('poll-' + pollId)) return;
     var apply = function (res) {
+      applyResultBalance(res, res.reward);
       toast('Vote counted! ' + money(res.reward) + ' added.');
       refreshAndRender();
     };
     if (SUPABASE_MODE) {
       sbRpc('bd_vote_poll', { p_poll_id: pollId, p_option: optionIndex })
-        .then(apply)
-        .catch(function (e) { toast(e.message); refreshAndRender(); });
+        .then(function (res) { unguard('poll-' + pollId); apply(res); })
+        .catch(function (e) {
+          unguard('poll-' + pollId); toast(e.message); refreshAndRender();
+        });
     } else {
       var res = C.votePoll(db, S.user.id, pollId, optionIndex);
+      unguard('poll-' + pollId);
       if (!res.ok) { toast(res.error); refreshAndRender(); return; }
       saveLocalDb(); apply(res);
     }
@@ -3800,6 +4401,7 @@
     var rows = [], name = 'bd-income-' + kind + '-' + C.dhakaDate() + '.csv';
     function cell(v) {
       var s = String(v == null ? '' : v);
+      if (/^[=+\-@\t\r]/.test(s)) s = "'" + s;
       return /[",\n]/.test(s) ? '"' + s.replace(/"/g, '""') + '"' : s;
     }
     if (kind === 'users') {
@@ -3837,6 +4439,12 @@
       return;
     }
     var action = el.getAttribute('data-action');
+    var claimActions = ['checkin', 'mission-claim', 'hourly-claim',
+      'birthday-claim', 'task-claim', 'spin', 'mystery', 'gift-buy',
+      'poll-vote', 'challenge-answer-btn', 'article-answer'];
+    if (claimActions.indexOf(action) !== -1 && !el.disabled) {
+      el.disabled = true; el.classList.add('is-busy');
+    }
     if (action === 'earn-menu') {
       earnMenuOpen = !earnMenuOpen; render();
     } else if (action === 'go') {
@@ -3844,24 +4452,36 @@
       ev.preventDefault();
       if (location.hash.indexOf('#admin') === 0) { history.pushState(null, '', location.pathname + location.search); }
       view = el.getAttribute('data-view') || 'home';
-      stopQuizClock(); quizSession = null; render(); window.scrollTo(0, 0);
+      stopQuizClock(); quizSession = null;
+      clearTimeout(memoryTimer); memorySession = null; articleSession = null;
+      render(); window.scrollTo(0, 0);
     } else if (action === 'go-earn') {
       view = 'earn'; earnTab = el.getAttribute('data-tab'); earnMenuOpen = false;
       stopQuizClock(); quizSession = null;
+      clearTimeout(memoryTimer); memorySession = null; articleSession = null;
+      puzzleResult = null; shareRun = null;
       render(); window.scrollTo(0, 0);
     } else if (action === 'earn-tab') {
       earnTab = el.getAttribute('data-tab'); earnMenuOpen = false;
       stopQuizClock(); quizSession = null; spinResult = '';
-      scratchResult = null; mysteryResult = null; mathSession = null;
+      resetScratch(); mysteryResult = null; mathSession = null;
+      puzzleResult = null; articleSession = null; shareRun = null;
+      challengeSessions = {};
       clearTimeout(memoryTimer); memorySession = null; render();
+      window.scrollTo(0, 0);
     } else if (action === 'theme-toggle') toggleTheme(); else if (action === 'auth-tab') {
       authTab = el.getAttribute('data-tab'); authError = ''; render();
     } else if (action === 'ref-continue') {
       refLandingDismissed = true; authTab = 'register'; render(); window.scrollTo(0, 0);
     } else if (action === 'logout') {
       localStorage.removeItem(SESSION_KEY); localStorage.removeItem(SB_SESSION_KEY);
+      authError = ''; authNotice = '';
+      if (SUPABASE_MODE) dbConnected = null;
       view = 'home'; stopQuizClock(); quizSession = null; taskRuns = {};
+      clearTimeout(memoryTimer); memorySession = null;
+      shareRun = null; resetScratch();
       refreshAndRender();
+      window.scrollTo(0, 0);
     } else if (action === 'telegram-confirm') {
       if (SUPABASE_MODE) {
         sbRpc('bd_confirm_telegram', {}).then(function () {
@@ -3874,8 +4494,7 @@
     } else if (action === 'quiz-start') startQuiz();
     else if (action === 'quiz-answer') answerQuiz(Number(el.getAttribute('data-option')));
     else if (action === 'quiz-next') {
-      quizSession.index++; quizSession.picked = null; quizSession.correctOption = null;
-      render(); startQuizClock();
+      if (quizSession) advanceQuiz(quizSession.index);
     } else if (action === 'quiz-close') { stopQuizClock(); quizSession = null; render(); }
     else if (action === 'task-start') startTask(el.getAttribute('data-kind'), el.getAttribute('data-id'));
     else if (action === 'task-claim') claimTask(el.getAttribute('data-kind'), el.getAttribute('data-id'));
@@ -3886,22 +4505,27 @@
     else if (action === 'memory-start') startMemoryUi();
     else if (action === 'memory-pad') {
       if (memorySession && memorySession.phase === 'input' &&
-          memorySession.entered.length < 5) {
+          !memorySession.submitting && memorySession.entered.length < 5) {
         memorySession.entered += el.getAttribute('data-digit');
-        if (memorySession.entered.length === 5) submitMemoryUi();
-        else render();
+        paintMemoryEntered(); // in place: fast taps all register
+        if (memorySession.entered.length === 5) scheduleMemorySubmit();
       }
     }
+    else if (action === 'memory-submit') submitMemoryUi();
     else if (action === 'memory-back') {
-      if (memorySession && memorySession.phase === 'input') {
+      if (memorySession && memorySession.phase === 'input' &&
+          !memorySession.submitting) {
+        clearTimeout(memoryTimer); // cancel pending auto-submit
         memorySession.entered = memorySession.entered.slice(0, -1);
-        render();
+        paintMemoryEntered();
       }
     }
     else if (action === 'memory-clear') {
-      if (memorySession && memorySession.phase === 'input') {
+      if (memorySession && memorySession.phase === 'input' &&
+          !memorySession.submitting) {
+        clearTimeout(memoryTimer);
         memorySession.entered = '';
-        render();
+        paintMemoryEntered();
       }
     }
     else if (action === 'challenge-start') startChallengeUi(el.getAttribute('data-kind'));
@@ -3950,15 +4574,18 @@
     else if (action === 'checkin') {
       simpleEarn('bd_checkin', function () { return C.checkin(db, S.user.id); },
         function (res) {
-          return 'Checked in! ' + res.streak + ' day streak, you received ' + money(res.reward) + '.';
+          return 'Checked in! ' + plural(res.streak, 'day') + ' streak, you received ' + money(res.reward) + '.';
         });
     }
     else if (action === 'mission-claim') {
       simpleEarn('bd_claim_mission', function () { return C.claimMission(db, S.user.id); },
         function (res) { return 'Mission bonus ' + money(res.reward) + ' has been added to your balance.'; });
     }
+    else if (action === 'plan-pay-method') {
+      selectedPayMethod = el.getAttribute('data-method'); render();
+    }
     else if (action === 'plan-select') {
-      selectedPlan = el.getAttribute('data-plan'); render();
+      selectedPlan = el.getAttribute('data-plan'); selectedPayMethod = null; render();
       window.scrollTo(0, document.body.scrollHeight);
     }
     else if (action === 'plan-approve' || action === 'plan-reject') {
@@ -4038,76 +4665,131 @@
       }
     }
     else if (action === 'article-answer') {
-      if (!articleSession) return;
+      if (!articleSession || articleSession.busy ||
+          articleSession.result) return;
+      articleSession.busy = true;
+      var artSession = articleSession;
       var opt = Number(el.getAttribute('data-option'));
       var finishArticle = function (res) {
-        articleSession.result = res;
+        artSession.busy = false;
+        artSession.result = res;
+        applyResultBalance(res, res.correct ? res.reward : 0);
         toast(res.correct ? 'Correct! ' + money(res.reward) + ' added to your balance.'
                           : 'Wrong answer — no reward this time.');
         refreshAndRender();
       };
       if (SUPABASE_MODE) {
-        sbRpc('bd_answer_article', { p_session_id: articleSession.sessionId,
+        sbRpc('bd_answer_article', { p_session_id: artSession.sessionId,
           p_option: opt }).then(finishArticle)
-          .catch(function (e) { toast(e.message); });
+          .catch(function (e) {
+            artSession.busy = false; toast(e.message);
+            document.querySelectorAll('[data-action="article-answer"]')
+              .forEach(function (b) {
+                b.disabled = false; b.classList.remove('is-busy');
+              });
+          });
       } else {
-        var aar = C.answerArticle(db, S.user.id, articleSession.sessionId, opt);
-        if (!aar.ok) { toast(aar.error); return; }
+        var aar = C.answerArticle(db, S.user.id, artSession.sessionId, opt);
+        if (!aar.ok) {
+          artSession.busy = false; toast(aar.error);
+          document.querySelectorAll('[data-action="article-answer"]')
+            .forEach(function (b) {
+              b.disabled = false; b.classList.remove('is-busy');
+            });
+          return;
+        }
         saveLocalDb(); finishArticle(aar);
       }
     }
     else if (action === 'article-close') { articleSession = null; render(); }
-    else if (action === 'share-start') {
+    else if (action === 'share-start' || action === 'share-fallback' ||
+        action === 'share-copy') {
       var shareText = 'Earn money with BD INCOME — quiz, tasks and referral bonus! Join with my link:';
-      var beginShare = function (sessionId) {
-        shareRun = { startedAt: Date.now(), sessionId: sessionId || null };
-        render();
-        toast('Share it, wait 10 seconds, then claim your reward.');
-      };
-      var startShareSession = function () {
+      // Start the timer session regardless of how the share sheet
+      // ends (shared, cancelled, or unavailable).
+      if (!shareRun) {
+        var run = { startedAt: Date.now(), sessionId: null };
+        shareRun = run;
         if (SUPABASE_MODE) {
-          sbRpc('bd_start_share', {}).then(function (res) { beginShare(res.sessionId); })
-            .catch(function (e) { toast(e.message); });
-        } else beginShare(null);
-      };
-      if (navigator.share) {
-        navigator.share({ title: 'BD INCOME', text: shareText, url: referLink() })
-          .then(startShareSession)
-          .catch(function () { /* user cancelled the share sheet */ });
-      } else {
-        copyText(shareText + ' ' + referLink());
-        startShareSession();
+          sbRpc('bd_start_share', {}).then(function (res) {
+            if (shareRun === run) run.sessionId = res.sessionId;
+          }).catch(function (e) {
+            if (shareRun === run) { shareRun = null; render(); }
+            toast(e.message);
+          });
+        }
+        if (action === 'share-fallback') {
+          // Let the WhatsApp/Facebook link open first; replacing
+          // the DOM mid-click can cancel the anchor navigation.
+          setTimeout(function () {
+            render();
+            toast('Share it, wait ' + plural(10, 'second') + ', then claim your reward.');
+          }, 150);
+        } else {
+          render();
+          toast('Share it, wait ' + plural(10, 'second') + ', then claim your reward.');
+        }
       }
+      if (action === 'share-copy') {
+        copyText(shareText + ' ' + referLink());
+      } else if (action === 'share-start') {
+        if (navigator.share) {
+          navigator.share({ title: 'BD INCOME', text: shareText, url: referLink() })
+            .catch(function () { /* cancelled: timer keeps running */ });
+        } else {
+          copyText(shareText + ' ' + referLink());
+        }
+      }
+      // share-fallback: default link navigation proceeds (new tab)
     }
     else if (action === 'share-claim') {
       if (!shareRun) { toast('Share first, then claim.'); return; }
-      var finishShare = function (reward) {
+      if (!guard('share-claim')) return;
+      el.disabled = true; el.classList.add('is-busy');
+      var finishShare = function (res) {
+        var reward = res && res.reward !== undefined ? res.reward : res;
+        applyResultBalance(res, reward);
         shareRun = null;
         toast('Congratulations! ' + money(reward) + ' has been added to your balance.');
         refreshAndRender();
       };
       if (SUPABASE_MODE) {
         sbRpc('bd_claim_share', { p_session_id: shareRun.sessionId })
-          .then(function (res) { finishShare(res.reward); })
-          .catch(function (e) { toast(e.message); });
+          .then(function (res) { unguard('share-claim'); finishShare(res); })
+          .catch(function (e) {
+            unguard('share-claim'); el.disabled = false;
+            el.classList.remove('is-busy'); toast(e.message);
+          });
       } else {
         var shr = C.claimShare(db, S.user.id, shareRun.startedAt);
-        if (!shr.ok) { toast(shr.error); return; }
-        saveLocalDb(); finishShare(shr.reward);
+        unguard('share-claim');
+        if (!shr.ok) {
+          el.disabled = false; el.classList.remove('is-busy');
+          toast(shr.error); return;
+        }
+        saveLocalDb(); finishShare(shr);
       }
     }
     else if (action === 'gift-buy') {
       var giftId = el.getAttribute('data-id');
       var giftItem = (S.giftItems || []).find(function (x) { return x.id === giftId; });
       if (!confirm('Buy ' + (giftItem ? giftItem.name : 'this gift') + ' for ' +
-          money(giftItem ? giftItem.price : 0) + ' from your balance?')) return;
+          money(giftItem ? giftItem.price : 0) + ' from your balance?')) {
+        el.disabled = false; el.classList.remove('is-busy'); return;
+      }
+      if (!guard('gift-' + giftId)) return;
       if (SUPABASE_MODE) {
         sbRpc('bd_buy_gift', { p_item_id: giftId })
-          .then(function () { toast('Order placed! The admin will deliver your gift.'); refreshAndRender(); })
-          .catch(function (e) { toast(e.message); });
+          .then(function () {
+            unguard('gift-' + giftId);
+            toast('Order placed! The admin will deliver your gift.');
+            refreshAndRender();
+          })
+          .catch(function (e) { unguard('gift-' + giftId); el.disabled = false; el.classList.remove('is-busy'); toast(e.message); });
       } else {
         var gbr = C.buyGift(db, S.user.id, giftId);
-        if (!gbr.ok) { toast(gbr.error); return; }
+        unguard('gift-' + giftId);
+        if (!gbr.ok) { el.disabled = false; el.classList.remove('is-busy'); toast(gbr.error); return; }
         saveLocalDb();
         toast('Order placed! The admin will deliver your gift.');
         refreshAndRender();
@@ -4163,7 +4845,7 @@
     }
     else if (action === 'copy') copyText(el.getAttribute('data-text'));
     else if (action === 'reload') refreshAndRender();
-    else if (action === 'admin-tab') { adminTab = el.getAttribute('data-tab'); render(); }
+    else if (action === 'admin-tab') { adminTab = el.getAttribute('data-tab'); render(); window.scrollTo(0, 0); }
     else if (action === 'admin-logout') { sessionStorage.removeItem('bd_admin'); refreshAndRender(); }
     else if (action === 'adjust-open') { adminAdjustUserId = el.getAttribute('data-id'); render(); }
     else if (action === 'adjust-cancel') { adminAdjustUserId = null; render(); }
@@ -4209,10 +4891,14 @@
   });
 
   function adminCall(rpcName, rpcArgs, localFn, successMsg) {
+    var key = 'admin-' + rpcName + '-' + JSON.stringify(rpcArgs || {});
+    if (!guard(key)) return;
     if (SUPABASE_MODE) {
-      sbRpc(rpcName, rpcArgs).then(function () { toast(successMsg); refreshAndRender(); })
-        .catch(function (e) { toast(e.message); });
+      sbRpc(rpcName, rpcArgs).then(function () {
+        unguard(key); toast(successMsg); refreshAndRender();
+      }).catch(function (e) { unguard(key); toast(e.message); });
     } else {
+      unguard(key);
       var res = localFn();
       if (res && res.ok === false) { toast(res.error); return; }
       saveLocalDb(); toast(successMsg); refreshAndRender();
@@ -4236,7 +4922,9 @@
         password: get('password'), referralCode: get('referralCode').toUpperCase() };
       if (input.password.length < 6) { authError = 'Enter a password of at least 6 characters.'; done(); render(); return; }
       if (SUPABASE_MODE) {
-        localStorage.setItem(PENDING_KEY, JSON.stringify(input));
+        localStorage.setItem(PENDING_KEY, JSON.stringify({
+          name: input.name, phone: input.phone,
+          referralCode: input.referralCode }));
         sbFetch('/auth/v1/signup', { method: 'POST', headers: sbHeaders(false),
           body: JSON.stringify({ email: input.email, password: input.password }) })
           .then(function (data) {
@@ -4256,6 +4944,8 @@
           done();
           if (!res.ok) { authError = res.error; render(); return; }
           saveLocalDb();
+          try { localStorage.removeItem('bd_income_ref'); }
+          catch (e) { /* ignore */ }
           localStorage.setItem(SESSION_KEY, res.user.id);
           authError = ''; view = 'home';
           toast('Account created. Welcome!');
@@ -4306,7 +4996,7 @@
     } else if (kind === 'settings') {
       var patch = {
         referralBonus: Number(get('referralBonus')), minWithdraw: Number(get('minWithdraw')),
-        quizReward: Number(get('quizReward')), quizDailyLimit: Number(get('quizDailyLimit')),
+        quizReward: Number(get('quizReward')),
         quizDailyFree: Number(get('quizDailyFree')), quizDailyPlus: Number(get('quizDailyPlus')),
         quizDailyPro: Number(get('quizDailyPro')), quizDailyPremium: Number(get('quizDailyPremium')),
         quizDailyUltra: Number(get('quizDailyUltra')),
@@ -4328,8 +5018,8 @@
         planUltraPrice: Number(get('planUltraPrice')),
         planUltraBonusPercent: Number(get('planUltraBonusPercent')),
         planDurationDays: Number(get('planDurationDays')),
-        planPaymentNumber: get('planPaymentNumber'),
-        planPaymentMethod: get('planPaymentMethod'),
+        planBkashNumber: get('planBkashNumber'),
+        planNagadNumber: get('planNagadNumber'),
         dailyEarningCap: Number(get('dailyEarningCap')),
         withdrawMinAccountDays: Number(get('withdrawMinAccountDays')),
         withdrawMinReferrals: Number(get('withdrawMinReferrals')),
@@ -4446,12 +5136,12 @@
       var promoCode = get('code').toUpperCase();
       if (SUPABASE_MODE) {
         sbRpc('bd_redeem_promo', { p_code: promoCode })
-          .then(function (res) { done(); toast('Promo bonus ' + money(res.amount) + ' has been added to your balance.'); refreshAndRender(); })
+          .then(function (res) { done(); applyResultBalance(res, res.amount); toast('Promo bonus ' + money(res.amount) + ' has been added to your balance.'); refreshAndRender(); })
           .catch(function (e) { done(); toast(e.message); });
       } else {
         var pr = C.redeemPromo(db, S.user.id, promoCode); done();
         if (!pr.ok) { toast(pr.error); return; }
-        saveLocalDb(); toast('Promo bonus ' + money(pr.amount) + ' has been added to your balance.'); refreshAndRender();
+        saveLocalDb(); applyResultBalance(pr, pr.amount); toast('Promo bonus ' + money(pr.amount) + ' has been added to your balance.'); refreshAndRender();
       }
     } else if (kind === 'proof') {
       var proofInput = { taskId: get('taskId'), proofText: get('proofText'), proofUrl: get('proofUrl') };
@@ -4549,9 +5239,10 @@
       done();
       answerMathUi(Number(get('answer')));
     } else if (kind === 'plan-order') {
-      var planInput = { plan: get('plan'), senderNumber: get('senderNumber'), trxId: get('trxId') };
+      var planInput = { plan: get('plan'), method: get('method'),
+        senderNumber: get('senderNumber'), trxId: get('trxId') };
       if (SUPABASE_MODE) {
-        sbRpc('bd_request_plan', { p_plan: planInput.plan,
+        sbRpc('bd_request_plan', { p_plan: planInput.plan, p_method: planInput.method,
           p_sender: planInput.senderNumber, p_trxid: planInput.trxId })
           .then(function () { done(); selectedPlan = null;
             toast('Order submitted. The plan will start after verification.'); refreshAndRender(); })
@@ -4564,15 +5255,46 @@
       }
     } else if (kind === 'dob') {
       var dobVal = get('dob');
-      if (!confirm('Save ' + dobVal + ' as your date of birth? It can only be set once.')) { done(); return; }
+      var dobDate = dobVal ? new Date(dobVal + 'T00:00:00') : null;
+      var todayStart = new Date(); todayStart.setHours(0, 0, 0, 0);
+      if (!dobVal || !dobDate || isNaN(dobDate)) {
+        done(); toast('Please choose your date of birth.'); return;
+      }
+      if (dobDate > todayStart) {
+        done();
+        toast('Date of birth cannot be in the future. Please choose a past date.');
+        return;
+      }
+      // No confirm() here: some WebViews suppress it and return
+      // false, so Save appeared to do nothing. The form itself
+      // already says it can only be set once.
+      var dobSaved = function () {
+        done();
+        if (S.user) S.user.dateOfBirth = dobVal;
+        S.birthday = Object.assign({}, S.birthday || {},
+          { dateOfBirth: dobVal });
+        toast('Date of birth saved: ' + dobVal);
+        render(); // show saved DOB at once, without waiting/reload
+        refresh().then(function () {
+          // Preserve the just-saved value if the refreshed state
+          // does not carry it yet.
+          if (S.user && !S.user.dateOfBirth &&
+              !(S.birthday && S.birthday.dateOfBirth)) {
+            S.user.dateOfBirth = dobVal;
+            S.birthday = Object.assign({}, S.birthday || {},
+              { dateOfBirth: dobVal });
+          }
+          render();
+        }).catch(function () { render(); });
+      };
       if (SUPABASE_MODE) {
         sbRpc('bd_set_dob', { p_dob: dobVal })
-          .then(function () { done(); toast('Date of birth saved.'); refreshAndRender(); })
+          .then(dobSaved)
           .catch(function (e) { done(); toast(e.message); });
       } else {
-        var dobr = C.setDateOfBirth(db, S.user.id, dobVal); done();
-        if (!dobr.ok) { toast(dobr.error); return; }
-        saveLocalDb(); toast('Date of birth saved.'); refreshAndRender();
+        var dobr = C.setDateOfBirth(db, S.user.id, dobVal);
+        if (!dobr.ok) { done(); toast(dobr.error); return; }
+        saveLocalDb(); dobSaved();
       }
     } else if (kind === 'article-admin') {
       var artInput = { id: get('id') || null, title: get('title'), body: get('body'),
@@ -4671,6 +5393,13 @@
         t.scrollTop + t.clientHeight >= t.scrollHeight - 8);
     }
   }, true);
+  document.addEventListener('paste', function (ev) {
+    if (ev.target && ev.target.classList &&
+        ev.target.classList.contains('typing-input')) {
+      ev.preventDefault();
+      toast('Type it yourself — pasting is not allowed');
+    }
+  });
   document.addEventListener('keydown', function (ev) {
     if (ev.key === 'Escape' && earnMenuOpen) { earnMenuOpen = false; render(); }
   });
@@ -4686,6 +5415,8 @@
     try { pending = JSON.parse(localStorage.getItem(PENDING_KEY) || 'null'); } catch (e) { /* ignore */ }
     var after = function () {
       localStorage.removeItem(PENDING_KEY);
+      try { localStorage.removeItem('bd_income_ref'); }
+      catch (e) { /* ignore */ }
       authError = ''; authNotice = ''; view = 'home';
       return refreshAndRender();
     };
@@ -4704,10 +5435,17 @@
   initTheme();
   window.addEventListener('hashchange', function () { refreshAndRender(); });
   if (!SUPABASE_MODE) db = loadLocalDb();
-  if (storedRefCode()) authTab = 'register';
+  if (cleanRefCode(new URLSearchParams(location.search).get('ref'))) {
+    authTab = 'register';
+  }
   refresh().then(function () { render(); maybeAutoDownloadApk(); }).catch(function (err) {
     S = emptyState();
-    authError = 'Could not connect to the database: ' + err.message;
+    if (dbConnected === false) {
+      authError = 'Could not connect to the database: ' + err.message;
+    } else {
+      // Session loss / server answered: no stale DB banner.
+      authError = '';
+    }
     render();
   });
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {

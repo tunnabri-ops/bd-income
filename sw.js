@@ -1,12 +1,16 @@
 /* BD INCOME service worker. Bump CACHE_VERSION on every release so users
    never get stuck on an old cached version. */
-var CACHE_VERSION = 'bd-income-v13';
+var CACHE_VERSION = 'bd-income-v16';
 var CORE_FILES = ['./', 'index.html', 'styles.css', 'config.js', 'core.js', 'app.js',
   'logo-192.png', 'logo-512.png', 'favicon.png', 'manifest.webmanifest'];
 
 self.addEventListener('install', function (event) {
   event.waitUntil(caches.open(CACHE_VERSION).then(function (cache) {
-    return cache.addAll(CORE_FILES);
+    // Cache each file independently: one missing file must not kill
+    // the whole service worker (and push with it).
+    return Promise.all(CORE_FILES.map(function (f) {
+      return cache.add(f).catch(function () { /* skip missing file */ });
+    }));
   }).then(function () { return self.skipWaiting(); }));
 });
 
@@ -23,12 +27,24 @@ self.addEventListener('fetch', function (event) {
   if (event.request.method !== 'GET' || url.origin !== self.location.origin) return;
   event.respondWith(
     fetch(event.request).then(function (res) {
-      var copy = res.clone();
-      caches.open(CACHE_VERSION).then(function (cache) { cache.put(event.request, copy); });
+      // Only cache successful static assets — never the APK
+      // download or error responses.
+      var isStatic = /\.(html|css|js|png|webmanifest)$/.test(url.pathname) ||
+        url.pathname.endsWith('/');
+      if (res.ok && isStatic) {
+        var copy = res.clone();
+        caches.open(CACHE_VERSION).then(function (cache) {
+          cache.put(event.request, copy);
+        });
+      }
       return res;
     }).catch(function () {
       return caches.match(event.request).then(function (cached) {
-        return cached || caches.match('index.html');
+        if (cached) return cached;
+        if (event.request.mode === 'navigate') {
+          return caches.match('index.html');
+        }
+        return new Response('', { status: 504 });
       });
     })
   );
@@ -63,7 +79,13 @@ self.addEventListener('notificationclick', function (event) {
       .then(function (list) {
         for (var i = 0; i < list.length; i++) {
           if (list[i].url.indexOf(self.location.origin) === 0 && 'focus' in list[i]) {
-            return list[i].focus();
+            var client = list[i];
+            if (client.navigate && client.url !== target) {
+              return client.navigate(target).then(function () {
+                return client.focus();
+              }).catch(function () { return client.focus(); });
+            }
+            return client.focus();
           }
         }
         if (clients.openWindow) return clients.openWindow(target);

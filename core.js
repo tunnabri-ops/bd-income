@@ -137,7 +137,17 @@
   function uid(prefix) {
     return (prefix || 'id') + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
   }
-  function round2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
+  function round2(n) {
+    var v = Number(n) || 0;
+    var sign = v < 0 ? -1 : 1;
+    // Decimal-string rounding avoids float errors (e.g. 0.145 -> 0.15,
+    // matching SQL round(numeric, 2) half-up).
+    var str = Math.abs(v).toFixed(10);
+    var parts = str.split('.');
+    var cents = Number(parts[0]) * 100 + Number(parts[1].slice(0, 2));
+    if (Number(parts[1].charAt(2)) >= 5) cents += 1;
+    return sign * cents / 100;
+  }
   function fail(error) { return { ok: false, error: error }; }
   function ok(extra) { var r = { ok: true }; if (extra) for (var k in extra) r[k] = extra[k]; return r; }
 
@@ -500,6 +510,7 @@
       planPlusBonusPercent: 10, planProBonusPercent: 25,
       planPremiumBonusPercent: 50, planUltraBonusPercent: 100,
       planDurationDays: 30, planPaymentNumber: '', planPaymentMethod: 'bKash',
+      planBkashNumber: '', planNagadNumber: '',
       dailyEarningCap: 100, withdrawMinAccountDays: 2,
       withdrawMinReferrals: 0, withdrawCooldownDays: 7,
       taskCooldownSeconds: 10, quizWrongLimit: 3,
@@ -532,7 +543,7 @@
       }),
       adTasks: [], ytTasks: [], socialTasks: [], videoTasks: [], visitTasks: [],
       searchTasks: [], taskChallenges: [], polls: [], pollVotes: [],
-      puzzleOverride: null,
+      puzzleOverride: null, puzzleOverrides: {},
       articles: [], articleSessions: [], giftItems: [], giftOrders: [],
       refContestAwards: [],
       promoCodes: [], promoRedemptions: [],
@@ -673,6 +684,12 @@
         !Array.isArray(db.puzzleOverride.answers)) {
       db.puzzleOverride = null;
     }
+    if (!db.puzzleOverrides || typeof db.puzzleOverrides !== 'object') {
+      db.puzzleOverrides = {};
+      if (db.puzzleOverride) {
+        db.puzzleOverrides[db.puzzleOverride.date] = db.puzzleOverride;
+      }
+    }
     db.version = 10;
     return db;
   }
@@ -738,8 +755,18 @@
     captcha: 1, word: 1, truefalse: 1, picture: 1, typing: 1,
     search: 1, puzzle: 1, poll: 1
   };
-  // Minimum spacing between these claims (anti-bot clicking).
+  // Minimum spacing between earning claims (anti-bot clicking).
   // Check-in, hourly, mission and promo are exempt.
+  // Started-challenge ANSWERS are also exempt (quiz, math, memory,
+  // captcha/word/truefalse/picture/typing, article): the challenge
+  // start is already gated (guardEarn + daily limit at start for
+  // math/memory/challenge; daily limit, per-question/once rule,
+  // wrong-answer lock and daily cap re-checked at answer time for
+  // all of them, and a wrong answer still consumes the attempt),
+  // so a cooldown must not eat an answer the user already worked
+  // on. Their claims still count as the previous claim for the
+  // cooldown on non-answer claims (spin, scratch, mystery, timed
+  // task, share, puzzle, poll), which keep the spacing rule.
   var COOLDOWN_KINDS = {
     quiz: 1, math: 1, memory: 1, spin: 1, scratch: 1, mystery: 1,
     ad: 1, youtube: 1, social: 1, video: 1, visit: 1, article: 1, share: 1,
@@ -802,6 +829,30 @@
       id: def.id, name: def.name, expiresAt: user.planExpiresAt,
       bonusPercent: Math.min(200, Math.max(0, Number(db.settings[def.bonusKey]) || 0))
     };
+  }
+  // Plan payment numbers per method. Legacy single number+method
+  // still works: it fills its own method until the admin sets the
+  // per-method numbers in Settings.
+  function planPaymentNumbers(settings) {
+    var st = settings || {};
+    var legacy = String(st.planPaymentNumber || '').trim();
+    var legacyMethod = st.planPaymentMethod === 'Nagad' ? 'Nagad' : 'bKash';
+    var bkash = String(st.planBkashNumber || '').trim();
+    var nagad = String(st.planNagadNumber || '').trim();
+    if (!bkash && legacy && legacyMethod === 'bKash') bkash = legacy;
+    if (!nagad && legacy && legacyMethod === 'Nagad') nagad = legacy;
+    return { bKash: bkash, Nagad: nagad };
+  }
+  function normalizePayMethod(m) {
+    var v = String(m || '').trim().toLowerCase();
+    if (v === 'bkash') return 'bKash';
+    if (v === 'nagad') return 'Nagad';
+    return null;
+  }
+  // Active plan id for badges ('free' when none/expired).
+  function userPlanId(db, user, now) {
+    var a = activePlan(db, user, now);
+    return a ? a.id : 'free';
   }
   // Daily task limits scale with the active plan: free x1,
   // plus x1.5, pro x2, premium x2.5, ultra x3 (rounded up).
@@ -939,9 +990,10 @@
     if (!earned) return;
     if (pending.sameNetwork) return; // stays pending, never paid
     var referrer = findUser(db, pending.referrerId);
+    if (!referrer || referrer.banned) return; // stays pending
     pending.status = 'paid';
     pending.paidAt = new Date(now || Date.now()).toISOString();
-    if (referrer && !referrer.banned && pending.amount > 0) {
+    if (pending.amount > 0) {
       addLedger(db, referrer, 'referral', pending.amount, 'Referral bonus — ' + user.name, now);
     }
   }
@@ -1043,19 +1095,27 @@
     db.notificationReads.forEach(function (r) {
       if (r.userId === userId) readIds[r.notificationId] = true;
     });
-    var list = db.notifications.filter(function (n) {
+    var visible = db.notifications.filter(function (n) {
       return n.userId === userId ||
         (n.userId === null && n.createdAt >= user.createdAt);
-    }).slice().reverse().slice(0, 50).map(function (n) {
+    });
+    var list = visible.slice().reverse().slice(0, 50).map(function (n) {
       return Object.assign({}, n, { read: !!readIds[n.id] });
     });
-    return { list: list, unread: list.filter(function (n) { return !n.read; }).length };
+    var unread = visible.filter(function (n) {
+      return !readIds[n.id];
+    }).length;
+    return { list: list, unread: unread, visibleIds: visible.map(function (n) { return n.id; }) };
   }
   function markNotificationsRead(db, userId, now) {
     var info = notificationsFor(db, userId);
-    info.list.forEach(function (n) {
-      if (!n.read) db.notificationReads.push({
-        userId: userId, notificationId: n.id,
+    var readIds = {};
+    db.notificationReads.forEach(function (r) {
+      if (r.userId === userId) readIds[r.notificationId] = true;
+    });
+    info.visibleIds.forEach(function (id) {
+      if (!readIds[id]) db.notificationReads.push({
+        userId: userId, notificationId: id,
         readAt: new Date(now || Date.now()).toISOString()
       });
     });
@@ -1173,17 +1233,16 @@
 
     // Bonus is PENDING until the new user joins Telegram and earns once.
     var referralBonus = 0;
-    if (referrer && !referrer.banned) {
+    if (referrer) {
       referralBonus = round2(db.settings.referralBonus);
-      if (referralBonus > 0) {
-        db.referrals.push({
-          id: uid('ref'), referrerId: referrer.id, referredId: user.id,
-          referredName: name, amount: referralBonus, status: 'pending', paidAt: null,
-          sameNetwork: !!(user.signupIpHash && referrer.signupIpHash &&
-            referrer.signupIpHash === user.signupIpHash),
-          createdAt: new Date(now || Date.now()).toISOString()
-        });
-      }
+      db.referrals.push({
+        id: uid('ref'), referrerId: referrer.id, referredId: user.id,
+        referredName: name, amount: referralBonus, status: 'pending',
+        paidAt: null,
+        sameNetwork: !!(user.signupIpHash && referrer.signupIpHash &&
+          referrer.signupIpHash === user.signupIpHash),
+        createdAt: new Date(now || Date.now()).toISOString()
+      });
     }
     return ok({ user: user, referralBonus: referralBonus, referralPending: referralBonus > 0 });
   }
@@ -1332,8 +1391,9 @@
   }
 
   function answerQuiz(db, userId, questionId, optionIndex, now) {
+    // No cooldown here: started-challenge answers are exempt (see
+    // COOLDOWN_KINDS). Daily limit / wrong lock / cap still apply.
     var g = guardEarn(db, userId, now); if (g.error) return fail(g.error);
-    var cdErr = cooldownError(db, userId, now); if (cdErr) return fail(cdErr);
 
     var q = db.quizQuestions.find(function (x) { return x.id === questionId && x.active; });
     if (!q) return fail('Question not found.');
@@ -1365,6 +1425,33 @@
   var TASK_LISTS = { ad: 'adTasks', youtube: 'ytTasks', social: 'socialTasks', video: 'videoTasks', visit: 'visitTasks', search: 'searchTasks' };
   var TASK_LABELS = { ad: 'Watch ad — ', youtube: 'YouTube task — ', social: 'Social task — ', video: 'Watch video — ', visit: 'Website visit — ', search: 'Search task — ' };
 
+  function canStartTimedTask(db, userId, kind, taskId, now) {
+    var g = guardEarn(db, userId, now); if (g.error) return fail(g.error);
+    var list = db[TASK_LISTS[kind]] || [];
+    var task = list.find(function (t) { return t.id === taskId && t.active; });
+    if (!task) return fail('Task not found or inactive.');
+    var today = claimsToday(db, userId, kind, now);
+    var todayThis = today.filter(function (c) { return c.refId === taskId; });
+    if (kind === 'ad') {
+      if (todayThis.length) return fail('You have already claimed the reward for this ad today.');
+      if (today.length >= effectiveDailyLimit(db, g.user, db.settings.adDailyLimit, now)) return fail('You have reached today\'s ad watching limit.');
+    } else if (kind === 'youtube') {
+      if (db.claims.some(function (c) { return c.userId === userId && c.kind === 'youtube' && c.refId === taskId; })) {
+        return fail('You have already claimed the reward for this channel.');
+      }
+    } else if (kind === 'social') {
+      if (task.repeatMode === 'once') {
+        if (db.claims.some(function (c) { return c.userId === userId && c.kind === 'social' && c.refId === taskId; })) {
+          return fail('You have already claimed the reward for this task.');
+        }
+      } else if (todayThis.length >= effectiveDailyLimit(db, g.user, 1, now)) return fail('You have already claimed the reward for this task today.');
+    } else if (kind === 'video' || kind === 'visit' || kind === 'search') {
+      var limit = effectiveDailyLimit(db, g.user,
+        Math.max(1, Math.floor(task.dailyLimit) || 1), now);
+      if (todayThis.length >= limit) return fail('You have reached today\'s limit for this task.');
+    }
+    return ok({});
+  }
   function claimTimedTask(db, userId, kind, taskId, startedAt, now) {
     var g = guardEarn(db, userId, now); if (g.error) return fail(g.error);
     var cdErr = cooldownError(db, userId, now); if (cdErr) return fail(cdErr);
@@ -1445,12 +1532,15 @@
     var today = dhakaDate(now);
     if (g.user.lastCheckinDate === today) return fail('You have already checked in today. Come back tomorrow.');
     var yesterday = dhakaDateOffset(now, -1);
-    g.user.checkinStreak = g.user.lastCheckinDate === yesterday ? (g.user.checkinStreak || 0) + 1 : 1;
-    g.user.lastCheckinDate = today;
+    var newStreak = g.user.lastCheckinDate === yesterday
+      ? (g.user.checkinStreak || 0) + 1 : 1;
     var reward = round2(db.settings.checkinReward);
-    var streakBonus = g.user.checkinStreak % 7 === 0 ? round2(db.settings.checkinStreakBonus) : 0;
+    var streakBonus = newStreak % 7 === 0
+      ? round2(db.settings.checkinStreakBonus) : 0;
     var total = round2(reward + streakBonus);
     var capErr = capError(db, userId, total, now); if (capErr) return fail(capErr);
+    g.user.checkinStreak = newStreak;
+    g.user.lastCheckinDate = today;
     addClaim(db, userId, 'checkin', null, total, now);
     if (total > 0) addLedger(db, g.user, 'checkin', total,
       'Daily check-in (' + g.user.checkinStreak + '-day streak)' + (streakBonus ? ' + 7-day bonus' : ''), now);
@@ -1551,9 +1641,10 @@
     input = input || {};
     var task = db.proofTasks.find(function (t) { return t.id === input.taskId && t.active; });
     if (!task) return fail('Task not found or inactive.');
-    var text = String(input.proofText || '').trim().slice(0, 1000);
+    var text = String(input.proofText || '').trim().slice(0, 2000);
     var url = String(input.proofUrl || '').trim();
-    var image = typeof input.proofImage === 'string' && input.proofImage.indexOf('data:image/') === 0
+    var image = typeof input.proofImage === 'string' &&
+      /^data:image\/(png|jpe?g|gif|webp);base64,[A-Za-z0-9+/=]+$/.test(input.proofImage)
       ? input.proofImage : '';
     if (image.length > 1500000) return fail('The screenshot is too large. Use a smaller image or provide a link.');
     if (!text && !url && !image) return fail('Write proof, provide a link, or add a screenshot.');
@@ -1578,6 +1669,9 @@
     if (sub.status !== 'pending') return fail('This proof has already been reviewed.');
     var task = db.proofTasks.find(function (t) { return t.id === sub.taskId; });
     var user = findUser(db, sub.userId);
+    if (approve && !task) {
+      return fail('The proof task was deleted — reject this submission instead.');
+    }
     if (approve && user && user.banned) {
       return fail('The user account is banned — it cannot be approved.');
     }
@@ -1586,7 +1680,7 @@
       if (capErr) return fail('The user has reached today\'s earning limit — approve it tomorrow.');
     }
     sub.status = approve ? 'approved' : 'rejected';
-    sub.adminNote = String(note || '').slice(0, 300);
+    sub.adminNote = String(note || '').slice(0, 500);
     sub.processedAt = new Date(now || Date.now()).toISOString();
     if (approve && user && task && round2(task.reward) > 0) {
       addLedger(db, user, 'proof', round2(task.reward), 'Proof task — ' + task.title, now);
@@ -1614,11 +1708,17 @@
     var dow = (d.getUTCDay() + 6) % 7; // Mon=0
     return new Date(d.getTime() - dow * 86400000).toISOString().slice(0, 10);
   }
+  // Top Earners counts task/bonus earnings only: one-off welcome
+  // and birthday bonuses and admin adjustments never rank a user.
+  // (totalEarned is unchanged and still counts every credit type
+  // in EARN_TYPES, welcome/birthday included.)
+  var LEADERBOARD_EXCLUDED = { welcome: 1, birthday: 1, admin_adjust: 1 };
   function leaderboard(db, userId, now) {
     var start = weekStartDhaka(now);
     var earnMap = {}, refMap = {};
     db.ledger.forEach(function (l) {
-      if (l.amount > 0 && EARN_TYPES[l.type] && dhakaDate(l.createdAt) >= start) {
+      if (l.amount > 0 && EARN_TYPES[l.type] &&
+          !LEADERBOARD_EXCLUDED[l.type] && dhakaDate(l.createdAt) >= start) {
         earnMap[l.userId] = round2((earnMap[l.userId] || 0) + l.amount);
       }
     });
@@ -1630,15 +1730,22 @@
     function board(map, key) {
       var rows = Object.keys(map).map(function (id) {
         var u = findUser(db, id);
-        var row = { userId: id, name: maskName(u ? u.name : '') };
+        var row = { userId: id, name: maskName(u ? u.name : ''),
+          plan: userPlanId(db, u, now) };
         row[key] = map[id];
         return row;
       }).sort(function (a, b) { return b[key] - a[key]; });
       var myRank = null;
-      rows.forEach(function (r, i) { if (r.userId === userId) myRank = i + 1; });
+      rows.forEach(function (r) {
+        if (r.userId === userId) {
+          myRank = 1 + rows.filter(function (x) {
+            return x[key] > r[key];
+          }).length;
+        }
+      });
       return {
         top: rows.slice(0, 10).map(function (r) {
-          var out = { name: r.name }; out[key] = r[key]; return out;
+          var out = { name: r.name, plan: r.plan }; out[key] = r[key]; return out;
         }),
         myRank: myRank
       };
@@ -1654,7 +1761,7 @@
     return new Date(new Date(dateStr + 'T00:00:00Z').getTime() + days * 86400000)
       .toISOString().slice(0, 10);
   }
-  function contestStandings(db, weekStart, userId) {
+  function contestStandings(db, weekStart, userId, now) {
     var weekEnd = addDaysStr(weekStart, 6);
     var map = {};
     db.claims.forEach(function (c) {
@@ -1667,6 +1774,10 @@
     // Tie rule: whoever reached the score first ranks higher;
     // userId is the final deterministic tiebreak.
     var rows = Object.keys(map).map(function (id) { return map[id]; })
+      .filter(function (r) {
+        var u = findUser(db, r.userId);
+        return u && !u.banned;
+      })
       .sort(function (a, b) {
         return b.points - a.points ||
           (a.reachedAt < b.reachedAt ? -1 : a.reachedAt > b.reachedAt ? 1 : 0) ||
@@ -1680,7 +1791,8 @@
       weekStart: weekStart, weekEnd: weekEnd,
       standings: rows.slice(0, 10).map(function (r, i) {
         var u = findUser(db, r.userId);
-        return { rank: i + 1, name: maskName(u ? u.name : ''), points: r.points };
+        return { rank: i + 1, name: maskName(u ? u.name : ''), points: r.points,
+          plan: userPlanId(db, u, now) };
       }),
       myRank: myRank, myPoints: myPoints
     };
@@ -1696,17 +1808,25 @@
         var u = findUser(db, a.userId);
         return { rank: a.rank, name: maskName(u ? u.name : ''), points: a.points, amount: a.amount };
       });
-    var current = contestStandings(db, weekStart, userId);
+    var current = contestStandings(db, weekStart, userId, now);
     current.prizes = prizes;
     current.previousWeekStart = prevStart;
     current.previousWinners = prevAwards;
     current.previousAwarded = prevAwards.length > 0;
     return current;
   }
+  function validWeekStart(target) {
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(target)) return false;
+    var d = new Date(target + 'T00:00:00Z');
+    if (isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== target) {
+      return false;
+    }
+    return d.getUTCDay() === 1; // Monday
+  }
   function awardContest(db, weekStart, now) {
     var currentWeek = weekStartDhaka(now);
     var target = weekStart || addDaysStr(currentWeek, -7);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(target)) return fail('The week date is not valid.');
+    if (!validWeekStart(target)) return fail('The week date is not valid.');
     if (target >= currentWeek) return fail('Prizes can be awarded after the current week ends.');
     var existing = db.contestAwards.filter(function (a) { return a.weekStart === target; });
     if (existing.length) return ok({ alreadyAwarded: true, awards: existing });
@@ -1723,6 +1843,10 @@
       if (c.createdAt > map[c.userId].reachedAt) map[c.userId].reachedAt = c.createdAt;
     });
     var winners = Object.keys(map).map(function (id) { return map[id]; })
+      .filter(function (r) {
+        var u = findUser(db, r.userId);
+        return u && !u.banned;
+      })
       .sort(function (a, b) {
         return b.points - a.points ||
           (a.reachedAt < b.reachedAt ? -1 : a.reachedAt > b.reachedAt ? 1 : 0) ||
@@ -1860,7 +1984,7 @@
   function drawLucky(db, weekStart, randValue, now) {
     var currentWeek = weekStartDhaka(now);
     var target = weekStart || addDaysStr(currentWeek, -7);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(target)) return fail('The week date is not valid.');
+    if (!validWeekStart(target)) return fail('The week date is not valid.');
     if (target >= currentWeek) return fail('The draw can be held after the current week ends.');
     var existing = db.luckyDraws.find(function (d) { return d.weekStart === target; });
     if (existing) return ok({ alreadyDrawn: true, draw: existing });
@@ -1946,8 +2070,8 @@
       question: a + ' ' + op + ' ' + b + ' = ?' });
   }
   function answerMath(db, userId, challengeId, given, now) {
+    // No cooldown: started-challenge answer (see COOLDOWN_KINDS).
     var g = guardEarn(db, userId, now); if (g.error) return fail(g.error);
-    var cdErr = cooldownError(db, userId, now); if (cdErr) return fail(cdErr);
 
     var challenge = db.mathChallenges.find(function (c) { return c.id === challengeId; });
     if (!challenge || challenge.userId !== userId || challenge.used) {
@@ -2035,8 +2159,8 @@
       sequence: sequence.split('').map(Number) });
   }
   function answerMemory(db, userId, challengeId, given, now) {
+    // No cooldown: started-challenge answer (see COOLDOWN_KINDS).
     var g = guardEarn(db, userId, now); if (g.error) return fail(g.error);
-    var cdErr = cooldownError(db, userId, now); if (cdErr) return fail(cdErr);
 
     var challenge = db.memoryChallenges.find(function (c) { return c.id === challengeId; });
     if (!challenge || challenge.userId !== userId || challenge.used) {
@@ -2177,7 +2301,7 @@
   /* ---------- paid plans ---------- */
   function activatePlan(db, user, planId, now) {
     var def = planDef(planId);
-    var days = Math.max(1, Math.floor(Number(db.settings.planDurationDays)) || 30);
+    var days = Math.max(1, Math.floor(Number(db.settings.planDurationDays)) || 1);
     var nowMs = now || Date.now();
     var current = activePlan(db, user, now);
     // Same plan still active: extend from its expiry. Anything else
@@ -2195,8 +2319,13 @@
     input = input || {};
     var def = planDef(String(input.plan || '').toLowerCase());
     if (!def) return fail('Choose a valid plan.');
-    if (!String(db.settings.planPaymentNumber || '').trim()) {
-      return fail('The payment number has not been set yet. Please contact support.');
+    var method = normalizePayMethod(input.method) ||
+      (db.settings.planPaymentMethod === 'Nagad' ? 'Nagad' : 'bKash');
+    if (input.method && !normalizePayMethod(input.method)) {
+      return fail('Choose bKash or Nagad to pay with.');
+    }
+    if (!planPaymentNumbers(db.settings)[method]) {
+      return fail('The ' + method + ' payment number has not been set yet. Please contact support.');
     }
     var sender = String(input.senderNumber || '').trim();
     if (!validPhone(sender)) return fail('Enter the valid 11-digit number you sent the money from.');
@@ -2211,7 +2340,7 @@
     var order = {
       id: uid('plan'), userId: userId, plan: def.id,
       amount: round2(db.settings[def.priceKey]),
-      senderNumber: sender, trxId: trxId, status: 'pending',
+      method: method, senderNumber: sender, trxId: trxId, status: 'pending',
       createdAt: new Date(now || Date.now()).toISOString(), processedAt: null
     };
     if (!(order.amount > 0)) return fail('The plan price is not valid. Please contact support.');
@@ -2281,7 +2410,7 @@
     'missionBonus', 'missionQuizTarget', 'missionSpinTarget', 'scratchDailyLimit', 'levelBonus',
     'referralCommissionPercent', 'referralCommission2Percent',
     'contestPrize1', 'contestPrize2', 'contestPrize3',
-    'rechargeMinWithdraw', 'luckyDrawPrize',
+    'luckyDrawPrize',
     'mysteryDailyLimit', 'mysteryMaxPrize', 'campaignBonusPercent',
     'mathReward', 'mathDailyLimit', 'hourlyBonus', 'hourlyDailyLimit',
     'memoryReward', 'memoryDailyLimit', 'firstWithdrawMin',
@@ -2298,6 +2427,10 @@
     'puzzleReward', 'puzzleDailyAttempts', 'pollReward', 'pollDailyLimit'];
   function updateSettings(db, patch) {
     patch = patch || {};
+    var clean = {};
+    var applyClean = function () {
+      Object.keys(clean).forEach(function (k) { db.settings[k] = clean[k]; });
+    };
     for (var i = 0; i < NUMERIC_SETTINGS.length; i++) {
       var k = NUMERIC_SETTINGS[i];
       if (patch[k] !== undefined) {
@@ -2321,48 +2454,51 @@
         if (/^quizDaily(Free|Plus|Pro|Premium|Ultra)$/.test(k) && (v < 1 || v > 50)) {
           return fail(k + ' must be between 1 and 50.');
         }
+        if ((k === 'planDurationDays' || k === 'welcomeDays') && v < 1) {
+          return fail(k + ' must be at least 1.');
+        }
         if (k === 'tickerSpeed' && (v < 8 || v > 120)) {
           return fail('Ticker speed must be between 8 and 120 seconds.');
         }
-        db.settings[k] = /Limit|Target|Days|Seconds|Referrals|Attempts|^quizDaily|^welcomeDays$|^tickerSpeed$/.test(k) ? Math.floor(v) : round2(v);
+        clean[k] = /Limit|Target|Days|Seconds|Referrals|Attempts|^quizDaily|^welcomeDays$|^tickerSpeed$/.test(k) ? Math.floor(v) : round2(v);
       }
     }
     if (patch.telegramUrl !== undefined) {
       if (!validUrl(patch.telegramUrl)) return fail('Enter a valid Telegram link.');
-      db.settings.telegramUrl = String(patch.telegramUrl).trim();
+      clean.telegramUrl = String(patch.telegramUrl).trim();
     }
     if (patch.telegramBotUsername !== undefined) {
       var botName = String(patch.telegramBotUsername).trim().replace(/^@/, '');
       if (botName && !/^[A-Za-z0-9_]{5,32}$/.test(botName)) {
         return fail('Enter a valid Telegram bot username (for example: bd_income_bot).');
       }
-      db.settings.telegramBotUsername = botName;
+      clean.telegramBotUsername = botName;
     }
-    if (patch.notice !== undefined) db.settings.notice = String(patch.notice).slice(0, 500);
+    if (patch.notice !== undefined) clean.notice = String(patch.notice).slice(0, 500);
     if (patch.supportWhatsapp !== undefined) {
-      db.settings.supportWhatsapp = String(patch.supportWhatsapp).trim().slice(0, 200);
+      clean.supportWhatsapp = String(patch.supportWhatsapp).trim().slice(0, 200);
     }
     if (patch.supportTelegram !== undefined) {
       var st = String(patch.supportTelegram).trim();
       if (st && !validUrl(st)) return fail('Enter a valid support Telegram link.');
-      db.settings.supportTelegram = st;
+      clean.supportTelegram = st;
     }
     if (patch.campaignEnabled !== undefined) {
-      db.settings.campaignEnabled = !!patch.campaignEnabled;
+      clean.campaignEnabled = !!patch.campaignEnabled;
     }
     if (patch.campaignTitle !== undefined) {
-      db.settings.campaignTitle = String(patch.campaignTitle).trim().slice(0, 120);
+      clean.campaignTitle = String(patch.campaignTitle).trim().slice(0, 120);
     }
     if (patch.campaignText !== undefined) {
-      db.settings.campaignText = String(patch.campaignText).trim().slice(0, 500);
+      clean.campaignText = String(patch.campaignText).trim().slice(0, 500);
     }
     if (patch.tickerEnabled !== undefined) {
-      db.settings.tickerEnabled = patch.tickerEnabled === true ||
+      clean.tickerEnabled = patch.tickerEnabled === true ||
         patch.tickerEnabled === 1 || patch.tickerEnabled === '1' ||
         patch.tickerEnabled === 'true';
     }
     if (patch.tickerText !== undefined) {
-      db.settings.tickerText = String(patch.tickerText == null ? '' : patch.tickerText)
+      clean.tickerText = String(patch.tickerText == null ? '' : patch.tickerText)
         .replace(/\s+/g, ' ').trim().slice(0, 300);
     }
     if (patch.planPaymentNumber !== undefined) {
@@ -2370,16 +2506,28 @@
       if (payNum && !validPhone(payNum)) {
         return fail('Enter a valid 11-digit plan payment number or leave it empty.');
       }
-      db.settings.planPaymentNumber = payNum;
+      clean.planPaymentNumber = payNum;
     }
+    ['planBkashNumber', 'planNagadNumber'].forEach(function (k) {
+      if (patch[k] !== undefined) {
+        var num = String(patch[k]).trim();
+        if (num && !validPhone(num)) {
+          clean.__error = 'Enter a valid 11-digit ' +
+            (k === 'planBkashNumber' ? 'bKash' : 'Nagad') +
+            ' plan payment number or leave it empty.';
+        } else clean[k] = num;
+      }
+    });
+    if (clean.__error) return fail(clean.__error);
     if (patch.planPaymentMethod !== undefined) {
       var payMethod = String(patch.planPaymentMethod).trim();
       if (payMethod !== 'bKash' && payMethod !== 'Nagad') {
         return fail('Choose bKash or Nagad as the plan payment method.');
       }
-      db.settings.planPaymentMethod = payMethod;
+      clean.planPaymentMethod = payMethod;
     }
-    if (patch.adminPasswordHash) db.settings.adminPasswordHash = patch.adminPasswordHash;
+    if (patch.adminPasswordHash) clean.adminPasswordHash = patch.adminPasswordHash;
+    applyClean();
     return ok({ settings: db.settings });
   }
 
@@ -2415,6 +2563,7 @@
 
   function upsertTask(db, kind, input) {
     input = input || {};
+    if (kind !== 'ad' && kind !== 'youtube') return fail('The task type is not valid.');
     var list = kind === 'ad' ? db.adTasks : db.ytTasks;
     if (!String(input.title || '').trim()) return fail('Enter a title.');
     if (!validUrl(input.url)) return fail('Enter a valid link (starting with https://).');
@@ -2430,6 +2579,7 @@
     return ok({ task: task });
   }
   function deleteTask(db, kind, id) {
+    if (kind !== 'ad' && kind !== 'youtube') return fail('The task type is not valid.');
     var key = kind === 'ad' ? 'adTasks' : 'ytTasks';
     var before = db[key].length;
     db[key] = db[key].filter(function (t) { return t.id !== id; });
@@ -2452,7 +2602,7 @@
     var reward = round2(input.reward);
     if (!(reward > 0)) return fail('The reward amount is not valid.');
     var data = {
-      platform: String(input.platform || '').trim().slice(0, 40),
+      platform: String(input.platform || '').trim().slice(0, 50),
       title: String(input.title).trim(), url: String(input.url).trim(),
       seconds: seconds, reward: reward, active: input.active !== false,
       repeatMode: input.repeatMode === 'once' ? 'once' : 'daily',
@@ -2465,6 +2615,9 @@
     return ok({ task: task });
   }
   function deleteExtraTask(db, kind, id) {
+    if (['social', 'video', 'visit', 'search'].indexOf(kind) === -1) {
+      return fail('The task type is not valid.');
+    }
     var key = kind === 'social' ? 'socialTasks' : kind === 'video' ? 'videoTasks' : kind === 'search' ? 'searchTasks' : 'visitTasks';
     var before = db[key].length;
     db[key] = db[key].filter(function (t) { return t.id !== id; });
@@ -2474,7 +2627,7 @@
   function upsertPromo(db, input) {
     input = input || {};
     var code = String(input.code || '').trim().toUpperCase();
-    if (!/^[A-Z0-9_-]{3,30}$/.test(code)) return fail('Enter a code of 3-30 English letters/numbers.');
+    if (!/^[A-Z0-9_-]{1,50}$/.test(code)) return fail('Enter a code of 1-50 English letters/numbers.');
     var amount = round2(input.amount);
     if (!(amount > 0)) return fail('The bonus amount is not valid.');
     var maxUses = Math.max(0, Math.floor(Number(input.maxUses)) || 0);
@@ -2502,7 +2655,7 @@
     if (!(reward > 0)) return fail('The reward amount is not valid.');
     var data = {
       title: String(input.title).trim(),
-      instructions: String(input.instructions || '').trim().slice(0, 1000),
+      instructions: String(input.instructions || '').trim().slice(0, 2000),
       reward: reward, active: input.active !== false
     };
     var existing = input.id ? db.proofTasks.find(function (t) { return t.id === input.id; }) : null;
@@ -2534,8 +2687,9 @@
       options: (art.options || []).slice() });
   }
   function answerArticle(db, userId, sessionId, optionIndex, now) {
+    // No cooldown: started-challenge answer (see COOLDOWN_KINDS).
+    // Reading-time, once/daily limit and cap still apply below.
     var g = guardEarn(db, userId, now); if (g.error) return fail(g.error);
-    var cdErr = cooldownError(db, userId, now); if (cdErr) return fail(cdErr);
     var session = (db.articleSessions || []).find(function (x) {
       return x.id === sessionId && x.userId === userId && !x.claimed;
     });
@@ -2642,6 +2796,10 @@
       if (r.paidAt > map[r.referrerId].reachedAt) map[r.referrerId].reachedAt = r.paidAt;
     });
     return Object.keys(map).map(function (id) { return map[id]; })
+      .filter(function (r) {
+        var u = findUser(db, r.userId);
+        return u && !u.banned;
+      })
       .sort(function (a, b) {
         return b.count - a.count ||
           (a.reachedAt < b.reachedAt ? -1 : a.reachedAt > b.reachedAt ? 1 : 0) ||
@@ -2685,7 +2843,7 @@
   function awardRefContest(db, weekStart, now) {
     var currentWeek = weekStartDhaka(now);
     var target = weekStart || addDaysStr(currentWeek, -7);
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(target)) return fail('The week date is not valid.');
+    if (!validWeekStart(target)) return fail('The week date is not valid.');
     if (target >= currentWeek) return fail('Prizes can be awarded after the current week ends.');
     var existing = (db.refContestAwards || [])
       .filter(function (a) { return a.weekStart === target; });
@@ -2732,7 +2890,7 @@
       { id: 'spin', label: 'First spin', done: has('spin') },
       { id: 'scratch', label: 'First scratch card', done: has('scratch') }
     ];
-    var days = Math.max(1, Math.floor(Number(db.settings.welcomeDays)) || 7);
+    var days = Math.max(1, Math.floor(Number(db.settings.welcomeDays)) || 1);
     var ageDays = Math.floor((new Date(dhakaDate(now) + 'T00:00:00Z') -
       new Date(dhakaDate(user.createdAt) + 'T00:00:00Z')) / 86400000);
     var granted = !!user.welcomeGrantedAt;
@@ -2763,14 +2921,29 @@
   }
 
   /* ---------- v9: birthday bonus ---------- */
-  function validDob(dob, now) {
-    if (!/^\d{4}-\d{2}-\d{2}$/.test(String(dob || ''))) return false;
-    var d = new Date(dob + 'T00:00:00Z');
-    if (isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== dob) return false;
+  // Specific DOB error, or null when valid. Age is the year
+  // difference (5..120) and the date must be before today (Dhaka),
+  // matching bd_set_dob in SQL. A generic 'invalid' message left
+  // users guessing why saving did nothing, so each failure mode
+  // names itself.
+  function dobError(dob, now) {
+    var clean = String(dob == null ? '' : dob).trim();
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(clean)) {
+      return 'Enter your date of birth in YYYY-MM-DD format.';
+    }
+    var d = new Date(clean + 'T00:00:00Z');
+    if (isNaN(d.getTime()) || d.toISOString().slice(0, 10) !== clean) {
+      return 'Enter a valid date of birth (YYYY-MM-DD).';
+    }
     var today = dhakaDate(now);
-    var age = Number(today.slice(0, 4)) - Number(dob.slice(0, 4));
-    return dob < today && age >= 5 && age <= 120;
+    if (clean > today) return 'Date of birth cannot be in the future.';
+    var age = Number(today.slice(0, 4)) - Number(clean.slice(0, 4));
+    if (clean >= today || age < 5 || age > 120) {
+      return 'Date of birth must show an age between 5 and 120 years.';
+    }
+    return null;
   }
+  function validDob(dob, now) { return dobError(dob, now) === null; }
   function isBirthdayToday(dob, now) {
     if (!dob) return false;
     var today = dhakaDate(now);
@@ -2810,15 +2983,20 @@
     return true;
   }
   function setDateOfBirth(db, userId, dob, now) {
+    // No Telegram gate: saving a DOB is profile setup, not earning.
+    // Banned accounts are refused, like bd_set_dob in SQL.
     var user = findUser(db, userId);
     if (!user) return fail('User not found.');
+    if (user.banned) return fail('Your account has been banned.');
     if (user.dateOfBirth) {
       return fail('Your date of birth is already set. Contact support to change it.');
     }
-    if (!validDob(dob, now)) return fail('Enter a valid date of birth.');
-    user.dateOfBirth = dob;
+    var clean = String(dob == null ? '' : dob).trim();
+    var err = dobError(clean, now);
+    if (err) return fail(err);
+    user.dateOfBirth = clean;
     maybeBirthday(db, user, now);
-    return ok({ dateOfBirth: dob, balance: user.balance });
+    return ok({ dateOfBirth: clean, balance: user.balance });
   }
   function adminResetDob(db, userId) {
     var user = findUser(db, userId);
@@ -2912,7 +3090,7 @@
   // One generic challenge engine, like math/memory: the answer is
   // stored only in the logic/server layer, challenges expire after
   // 10 minutes, a wrong answer consumes one of the day's attempts,
-  // and cooldown + daily cap + commission/campaign/plan bonus all
+  // and daily cap + commission/campaign/plan bonus all
   // apply through the normal claim/ledger path. Daily limits are
   // the Free-plan base values and scale with the plan multiplier.
   var CHALLENGE_KINDS = {
@@ -3032,16 +3210,24 @@
       if (given === false) return 'false';
       return s.trim().toLowerCase();
     }
-    if (kind === 'picture') return String(Math.floor(Number(given)));
-    // word + typing: case-insensitive, extra spaces ignored; a
-    // missing final full stop in typing is forgiven.
-    return s.toLowerCase().replace(/\s+/g, ' ').trim().replace(/\.$/, '');
+    if (kind === 'picture') {
+      var t = s.trim();
+      return /^\d+$/.test(t) ? String(Number(t)) : t.toLowerCase();
+    }
+    // word + typing: case, extra spaces and punctuation are all
+    // forgiven (missing/extra full stops, commas, quotes, etc.).
+    // Apostrophes vanish (don't = dont); other punctuation becomes
+    // a space so hyphenated words still match their spaced form.
+    return s.toLowerCase()
+      .replace(/['’‘"]/g, '')
+      .replace(/[.,!?;:()\[\]{}<>\-_/\\|@#$%^&*+=~`]/g, ' ')
+      .replace(/\s+/g, ' ').trim();
   }
   function answerChallenge(db, userId, kind, challengeId, given, now) {
     var cfg = CHALLENGE_KINDS[kind];
     if (!cfg) return fail('The task type is not valid.');
+    // No cooldown: started-challenge answer (see COOLDOWN_KINDS).
     var g = guardEarn(db, userId, now); if (g.error) return fail(g.error);
-    var cdErr = cooldownError(db, userId, now); if (cdErr) return fail(cdErr);
     var challenge = (db.taskChallenges || []).find(function (c) {
       return c.id === challengeId;
     });
@@ -3087,7 +3273,9 @@
       PUZZLE_BANK.length;
   }
   function puzzleForDate(db, dateStr) {
-    var ov = db && db.puzzleOverride;
+    var ov = db && db.puzzleOverrides && db.puzzleOverrides[dateStr]
+      ? db.puzzleOverrides[dateStr]
+      : (db && db.puzzleOverride);
     if (ov && ov.date === dateStr && ov.question &&
         Array.isArray(ov.answers) && ov.answers.length) {
       return { question: ov.question, answers: ov.answers.slice(),
@@ -3097,9 +3285,22 @@
     return { question: item[0], answers: item[1].slice(), overridden: false };
   }
   function normalizePuzzleAnswer(given) {
-    return String(given == null ? '' : given).toLowerCase()
-      .replace(/[.!?'"’‘“”]/g, ' ')
+    // Forgiving: case, punctuation and extra spaces ignored, and a
+    // leading your/the/a/an is dropped on BOTH sides, so 'shadow',
+    // 'your shadow' and 'The Shadow!' all match an answer stored
+    // as 'shadow' (or as 'a shadow'). The last word is never
+    // dropped, so a one-word answer like 'a' stays 'a'.
+    var clean = String(given == null ? '' : given).toLowerCase()
+      .replace(/['’‘"]/g, '')
+      .replace(/[.,!?;:()\[\]{}<>\-_/\\|@#$%^&*+=~`“”]/g, ' ')
       .replace(/\s+/g, ' ').trim();
+    var words = clean ? clean.split(' ') : [];
+    while (words.length > 1 &&
+           (words[0] === 'your' || words[0] === 'the' ||
+            words[0] === 'a' || words[0] === 'an')) {
+      words.shift();
+    }
+    return words.join(' ');
   }
   function puzzleReward(db) {
     var v = Number(db.settings.puzzleReward);
@@ -3170,12 +3371,23 @@
     if (!answers.length) {
       return fail('Enter at least one accepted answer (comma separated).');
     }
+    if (!db.puzzleOverrides || typeof db.puzzleOverrides !== 'object') {
+      db.puzzleOverrides = {};
+    }
     db.puzzleOverride = { date: dhakaDate(now), question: question,
       answers: answers };
+    db.puzzleOverrides[db.puzzleOverride.date] = db.puzzleOverride;
     return ok({ puzzleOverride: db.puzzleOverride });
   }
-  function clearPuzzleOverride(db) {
-    db.puzzleOverride = null;
+  function clearPuzzleOverride(db, now) {
+    var today = dhakaDate(now);
+    if (db.puzzleOverrides) delete db.puzzleOverrides[today];
+    if (db.puzzleOverride) {
+      // Also remove the stored entry for the override's own date so
+      // clearing works even when called without a clock.
+      if (db.puzzleOverrides) delete db.puzzleOverrides[db.puzzleOverride.date];
+      db.puzzleOverride = null;
+    }
     return ok({});
   }
 
@@ -3205,6 +3417,7 @@
   function pollsForUser(db, userId, now) {
     var nowMs = now || Date.now();
     return (db.polls || []).filter(function (p) { return p.active; })
+      .slice().reverse()
       .map(function (p) {
         var mine = (db.pollVotes || []).find(function (v) {
           return v.pollId === p.id && v.userId === userId;
@@ -3371,7 +3584,7 @@
     quizState: quizState, quizTierFor: quizTierFor,
     quizCorrectTotal: quizCorrectTotal, quizRewardFor: quizRewardFor,
     quizDailyLimitForUser: quizDailyLimitForUser,
-    answerQuiz: answerQuiz, claimTimedTask: claimTimedTask, spin: spin,
+    answerQuiz: answerQuiz, claimTimedTask: claimTimedTask, canStartTimedTask: canStartTimedTask, spin: spin,
     checkin: checkin, checkinState: checkinState,
     missionState: missionState, claimMission: claimMission,
     scratch: scratch, redeemPromo: redeemPromo,
@@ -3381,6 +3594,7 @@
     requestWithdraw: requestWithdraw, processWithdraw: processWithdraw,
     withdrawMinFor: withdrawMinFor, capInfo: capInfo, earnedToday: earnedToday,
     PLANS: PLANS, planDef: planDef, activePlan: activePlan, planInfo: planInfo,
+    planPaymentNumbers: planPaymentNumbers, userPlanId: userPlanId,
     planLimitMultiplier: planLimitMultiplier,
     effectiveDailyLimit: effectiveDailyLimit,
     effectiveDailyLimits: effectiveDailyLimits,

@@ -96,7 +96,8 @@ img{max-width:100%}
 label.field{display:block; margin-bottom:13px; font-weight:600; font-size:15px}
 label.field .hint{font-weight:400; color:var(--muted); font-size:13px}
 input[type=text],input[type=email],input[type=tel],input[type=password],
-input[type=number],input[type=url],select,textarea{
+input[type=number],input[type=url],input[type=date],input[type=file],
+input[type=datetime-local],select,textarea{
   width:100%; padding:11px 13px; margin-top:5px; background:var(--card);
   border:1px solid var(--input-border); border-radius:10px; color:var(--ink);
 }
@@ -464,7 +465,8 @@ table.admin-table th,table.admin-table td{overflow-wrap:anywhere}
   background:var(--green-soft); color:var(--ink); font-size:14.5px;
 }
 @media(max-width:430px){
-  .memory-sequence span{width:46px; height:58px; font-size:28px}
+  .memory-sequence{gap:7px}
+  .memory-sequence span{width:min(46px,15vw); height:58px; font-size:28px}
   .memory-pad{grid-template-columns:repeat(3,58px)}
   .math-question{font-size:29px}
 }
@@ -757,3 +759,210 @@ html[data-theme="dark"] .ticker-bar{
 .support-head{padding-right:38px}
 .support-actions{flex-wrap:wrap; margin-top:10px}
 @media(max-width:430px){.support-actions .btn{flex:1 1 auto; justify-content:center; white-space:nowrap}}
+
+/* v14 bug-hunt: 320px topbar */
+@media(max-width:360px){
+  .brand .brand-name{font-size:15px}
+  .brand .brand-sub{display:none}
+  .balance-pill{padding:5px 8px; font-size:13.5px}
+}
+
+/* ---------- v16: plan identity, bKash/Nagad payment, admin mobile ---------- */
+/* Plan themes (solid colours, no gradients): free green, plus
+   silver/blue-grey, pro gold, premium purple, ultra black+gold. */
+.plan-theme-free{--plan-accent:#006A4E;--plan-soft:#E4F2EC;--plan-ink:#004D38;--plan-border:#BFE0D2;--plan-on:#FFFFFF}
+.plan-theme-plus{--plan-accent:#5B7A99;--plan-soft:#E8EEF4;--plan-ink:#33506E;--plan-border:#B9CBDD;--plan-on:#FFFFFF}
+.plan-theme-pro{--plan-accent:#B98200;--plan-soft:#FBF0D3;--plan-ink:#7A5800;--plan-border:#E8CF8F;--plan-on:#FFFFFF}
+.plan-theme-premium{--plan-accent:#6D28A8;--plan-soft:#F1E8FA;--plan-ink:#4C1D7A;--plan-border:#D3B8F0;--plan-on:#FFFFFF}
+.plan-theme-ultra{--plan-accent:#141414;--plan-soft:#1E1E1E;--plan-ink:#E8C766;--plan-border:#8A6A16;--plan-on:#E8C766}
+html[data-theme="dark"] .plan-theme-free{--plan-accent:#177E5F;--plan-soft:#17352A;--plan-ink:#8FD8BC;--plan-border:#2C5A47}
+html[data-theme="dark"] .plan-theme-plus{--plan-accent:#7FA3C4;--plan-soft:#22303E;--plan-ink:#B9D2E8;--plan-border:#3E5A75;--plan-on:#10202F}
+html[data-theme="dark"] .plan-theme-pro{--plan-accent:#D9A62E;--plan-soft:#3A2F14;--plan-ink:#F0CD7E;--plan-border:#6B5518;--plan-on:#241A00}
+html[data-theme="dark"] .plan-theme-premium{--plan-accent:#A974E0;--plan-soft:#2E1F45;--plan-ink:#D9BFF7;--plan-border:#5B3E8A;--plan-on:#1E1033}
+html[data-theme="dark"] .plan-theme-ultra{--plan-accent:#0B0B0B;--plan-soft:#1A1A1A;--plan-ink:#E8C766;--plan-border:#8A6A16;--plan-on:#E8C766}
+.plan-chip{background:var(--plan-soft,#E4F2EC);color:var(--plan-ink,#004D38);
+  border:1px solid var(--plan-border,#BFE0D2);white-space:nowrap}
+.plan-chip svg{stroke:currentColor}
+.header-plan-badge{display:inline-flex;flex:0 0 auto}
+.balance-pill.plan-theme-plus,.balance-pill.plan-theme-pro,
+.balance-pill.plan-theme-premium,.balance-pill.plan-theme-ultra{
+  background:var(--plan-soft);border-color:var(--plan-border);color:var(--plan-ink)}
+/* plan cards */
+.plan-card{border-top:5px solid var(--plan-accent,var(--green))}
+.plan-card.plan-current{border-color:var(--plan-border);box-shadow:0 0 0 2px var(--plan-border)}
+.plan-card.plan-selected{border-color:var(--plan-accent);box-shadow:0 0 0 2px var(--plan-accent)}
+.plan-card .plan-ic,.plan-home-card .plan-ic{background:var(--plan-soft)}
+.plan-card .plan-ic svg,.plan-home-card .plan-ic svg{stroke:var(--plan-ink)}
+.plan-card .plan-price{color:var(--plan-ink)}
+.plan-card.plan-theme-ultra{background:#161616;color:#F3E9CF;border-color:#8A6A16}
+.plan-card.plan-theme-ultra .muted{color:#C9BC96}
+.plan-card.plan-theme-ultra .plan-price-suffix{color:#C9BC96}
+.plan-buy-btn{background:var(--plan-accent,var(--green));border-color:var(--plan-accent,var(--green));color:var(--plan-on,#fff)}
+.plan-buy-btn:hover{filter:brightness(.92);background:var(--plan-accent,var(--green))}
+.plan-buy-btn.plain{background:var(--card);color:var(--plan-ink);border-color:var(--plan-border)}
+.plan-home-card{border-color:var(--plan-border);box-shadow:inset 4px 0 0 var(--plan-accent)}
+.plan-home-card .btn{background:var(--plan-accent);border-color:var(--plan-accent);color:var(--plan-on)}
+/* balance cards: accent ring + badge for paid plans, green stays base */
+.wallet-card.plan-theme-plus{box-shadow:inset 0 0 0 3px #B9CBDD}
+.wallet-card.plan-theme-pro{box-shadow:inset 0 0 0 3px #E8CF8F}
+.wallet-card.plan-theme-premium{box-shadow:inset 0 0 0 3px #D3B8F0}
+.wallet-card.plan-theme-ultra{background:#141414;box-shadow:inset 0 0 0 3px #8A6A16;color:#F3E9CF}
+.wallet-card .plan-chip{background:rgba(255,255,255,.16);color:#fff;border-color:rgba(255,255,255,.45)}
+.wallet-card.plan-theme-ultra .plan-chip{background:#1E1E1E;color:#E8C766;border-color:#8A6A16}
+/* profile avatar ring */
+.profile-avatar{display:inline-flex;flex:0 0 auto;border-radius:50%;padding:3px;
+  border:3px solid var(--plan-accent,var(--green));background:var(--card)}
+.profile-avatar img{width:54px;height:54px;border-radius:50%;object-fit:cover;display:block}
+.profile-head-card{box-shadow:inset 4px 0 0 var(--plan-accent,var(--green))}
+/* earn tiles: subtle plan badge, does not cover logo (top-left) */
+.earn-tile .earn-plan-badge{position:absolute;top:8px;left:8px;z-index:1}
+.earn-tile .earn-plan-badge .plan-chip{font-size:11px;padding:1px 7px}
+.earn-tile.plan-theme-plus,.earn-tile.plan-theme-pro,
+.earn-tile.plan-theme-premium,.earn-tile.plan-theme-ultra{padding-top:34px}
+.earn-tile.plan-theme-ultra{border-color:#8A6A16}
+/* bKash / Nagad payment choice */
+.pay-steps{margin:6px 0 14px;padding-left:22px}
+.pay-steps li{margin-bottom:5px}
+.pay-methods{display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:14px}
+.pay-method{display:flex;flex-direction:column;align-items:flex-start;gap:2px;
+  min-height:64px;padding:12px 14px;border-radius:12px;cursor:pointer;text-align:left;
+  background:var(--card);color:var(--ink);border:2px solid var(--input-border)}
+.pay-method-name{font-size:19px;font-weight:800;line-height:1.15}
+.pay-method-sub{font-size:13.5px;color:var(--muted)}
+.pay-method-bkash .pay-method-name{color:#D12053}
+.pay-method-nagad .pay-method-name{color:#EE4023}
+.pay-method-bkash.selected{border-color:#D12053;background:#FDECEF;box-shadow:0 0 0 1.5px #D12053}
+.pay-method-nagad.selected{border-color:#EE4023;background:#FFF0E8;box-shadow:0 0 0 1.5px #EE4023}
+html[data-theme="dark"] .pay-method-bkash.selected{background:#3D1622}
+html[data-theme="dark"] .pay-method-nagad.selected{background:#3D2013}
+.pay-method:disabled{opacity:.55;cursor:not-allowed}
+.pay-copy-row input{font-size:19px;font-weight:700;letter-spacing:1px}
+.plan-pay-card{border-top:5px solid var(--plan-accent,var(--green))}
+@media(max-width:430px){
+  .header-plan-badge{display:none}
+  .pay-methods{grid-template-columns:1fr 1fr;gap:8px}
+  .pay-method{padding:10px;min-height:60px}
+  .pay-method-name{font-size:17px}
+  .pay-copy-row{flex-wrap:wrap}
+  .pay-copy-row .btn{flex:1 1 100%;justify-content:center;min-height:48px}
+}
+
+/* ---------- admin panel: mobile responsive ---------- */
+.admin-panel{min-width:0;max-width:100%}
+.admin-panel .card{min-width:0}
+.admin-tabs-wrap{position:relative;margin-bottom:14px}
+.admin-tabs{margin-bottom:0;padding:2px 34px 8px 2px;scrollbar-width:thin;
+  -webkit-overflow-scrolling:touch}
+.admin-tabs::-webkit-scrollbar{height:5px;display:block}
+.admin-tabs::-webkit-scrollbar-thumb{background:var(--input-border);border-radius:99px}
+.admin-tabs .chip{min-height:44px;padding:9px 16px}
+.admin-tabs-cue{position:absolute;right:0;top:0;height:44px;display:flex;align-items:center;
+  padding:0 8px 0 18px;font-size:12.5px;font-weight:700;color:var(--green-ink);
+  background:linear-gradient(to right,transparent,var(--bg) 55%);pointer-events:none}
+.admin-panel .btn.small-btn{min-height:44px;padding:9px 14px}
+.admin-panel .row>.btn{flex:0 1 auto}
+.admin-panel input,.admin-panel select,.admin-panel textarea{min-height:48px}
+.admin-panel label.field{min-width:0}
+.admin-settings-section{border:1px solid var(--line);border-radius:12px;
+  padding:4px 14px 10px;margin-bottom:14px;background:var(--surface-2)}
+.admin-settings-section summary{cursor:pointer;font-weight:700;font-size:16px;
+  padding:12px 2px;min-height:44px;list-style-position:outside}
+.admin-save-btn{width:100%;justify-content:center;min-height:52px}
+.report-chart{max-width:100%;height:auto}
+.table-scroll{position:relative}
+@media(max-width:700px){
+  .admin-panel .stat-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:9px}
+  .admin-panel .stat-card{padding:12px}
+  .admin-panel .stat-card .n{font-size:21px}
+  .admin-head h1{font-size:20px}
+  .admin-head img{width:40px;height:40px}
+  .admin-panel .form-grid{grid-template-columns:minmax(0,1fr)}
+  .admin-panel .list-row{align-items:flex-start}
+  .admin-panel .list-row>.row{width:100%}
+  .admin-panel .list-row>.row .btn{flex:1 1 auto;justify-content:center}
+  .admin-panel .card>.row .btn{flex:1 1 auto;justify-content:center}
+  /* tables: scroll in box, first column sticky */
+  .admin-panel table.admin-table{min-width:620px}
+  .admin-panel table.admin-table th:first-child,
+  .admin-panel table.admin-table td:first-child{
+    position:sticky;left:0;z-index:1;background:var(--card);
+    box-shadow:1px 0 0 var(--line-soft);min-width:118px}
+  .admin-panel table.admin-table td .row{flex-wrap:wrap}
+  .admin-panel table.admin-table td select{min-height:44px;width:auto;max-width:100%}
+  .admin-panel .copy-row{flex-wrap:wrap}
+  .admin-panel .copy-row .btn{flex:1 1 100%;justify-content:center}
+}
+@media(max-width:390px){
+  .admin-panel .card{padding:13px}
+  .admin-panel .stat-card .t{font-size:12.5px}
+  .admin-tabs .chip{padding:9px 13px;font-size:14.5px}
+}
+@media(max-width:340px){
+  .admin-panel .stat-grid{grid-template-columns:minmax(0,1fr) minmax(0,1fr);gap:7px}
+  .admin-panel .stat-card{padding:10px}
+  .admin-panel .stat-card .n{font-size:18px}
+}
+
+/* ---------- v15 UI bug fixes ---------- */
+/* Placeholder left-clipping: roomy left padding + no native inset */
+input[type=text],input[type=email],input[type=tel],input[type=password],
+input[type=number],input[type=url],input[type=date],
+input[type=datetime-local],select,textarea{
+  box-sizing:border-box; padding:11px 14px 11px 16px; line-height:1.45;
+  text-indent:0;
+}
+input::placeholder,textarea::placeholder{
+  opacity:.72; text-overflow:ellipsis;
+}
+.copy-row input,.challenge-form input{padding-left:16px}
+/* Offline pill (never beside a connected claim) */
+.mode-pill.offline{background:var(--red-soft); color:var(--red-ink); border-color:var(--red-border)}
+/* In-flight claim buttons */
+.btn.is-busy{opacity:.65; pointer-events:none}
+.btn:disabled{opacity:.75}
+/* Current plan highlight (incl. Free card) */
+.plan-card.plan-current{
+  border-color:var(--green); box-shadow:0 0 0 2px var(--green-border);
+  background:var(--green-soft);
+}
+html[data-theme="dark"] .plan-card.plan-current{background:var(--green-soft)}
+/* Share fallbacks */
+.share-fallbacks{
+  display:flex; gap:8px; flex-wrap:wrap; justify-content:center; margin-top:14px;
+}
+.share-fallbacks .btn{text-decoration:none}
+/* Memory entered digits */
+.memory-entered{
+  font-weight:700; letter-spacing:2px; margin:2px 0 8px; color:var(--green-ink);
+  font-variant-numeric:tabular-nums; min-height:24px;
+}
+.memory-key{touch-action:manipulation; user-select:none; -webkit-user-select:none}
+/* Scratch canvas overlay */
+.scratch-wrap{
+  position:relative; max-width:340px; margin:18px auto; width:100%;
+}
+.scratch-wrap .scratch-under{margin:0; width:100%; min-height:150px; justify-content:center}
+.scratch-canvas{
+  position:absolute; inset:0; width:100%; height:100%;
+  border-radius:16px; touch-action:none; cursor:pointer;
+  user-select:none; -webkit-user-select:none;
+}
+/* Word game Bangla hint: never garbled/clipped */
+.word-hint-line{line-height:1.9; padding:4px 6px; overflow:visible}
+.word-hint{
+  font-family:"Noto Sans Bengali","Hind Siliguri","Noto Sans",sans-serif;
+  font-size:19px; line-height:1.9; padding:2px 4px;
+  overflow-wrap:break-word;
+}
+.typing-input{line-height:1.6; padding:12px 14px 12px 16px}
+/* Ticker: label sits above, text viewport starts after label width */
+.ticker-bar{position:relative}
+.ticker-label{
+  position:absolute; left:0; top:0; bottom:0; width:88px;
+  justify-content:center; z-index:3; padding:7px 6px;
+}
+.ticker-viewport{margin-left:88px; padding-left:0}
+@media(max-width:430px){
+  .ticker-label{width:76px; padding:7px 4px}
+  .ticker-viewport{margin-left:76px}
+}
