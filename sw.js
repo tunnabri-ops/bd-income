@@ -1,6 +1,6 @@
 /* BD INCOME service worker. Bump CACHE_VERSION on every release so users
    never get stuck on an old cached version. */
-var CACHE_VERSION = 'bd-income-v7';
+var CACHE_VERSION = 'bd-income-v10';
 var CORE_FILES = ['./', 'index.html', 'styles.css', 'config.js', 'core.js', 'app.js',
   'logo-192.png', 'logo-512.png', 'favicon.png', 'manifest.webmanifest'];
 
@@ -31,5 +31,42 @@ self.addEventListener('fetch', function (event) {
         return cached || caches.match('index.html');
       });
     })
+  );
+});
+
+/* ---------------- Web Push (v8) ----------------
+   Admin broadcasts arrive here for users who installed the PWA or
+   enabled notifications on the site (Android Chrome). This does
+   not run inside the WebView APK — APK push needs Firebase FCM. */
+self.addEventListener('push', function (event) {
+  var data = {};
+  try { data = event.data ? event.data.json() : {}; } catch (e) {
+    try { data = { body: event.data ? event.data.text() : '' }; } catch (e2) { data = {}; }
+  }
+  var title = data.title || 'BD INCOME';
+  var options = {
+    body: data.body || 'You have a new notification.',
+    icon: 'logo-192.png',
+    badge: 'logo-192.png',
+    tag: data.tag || 'bd-income',
+    data: { url: data.url || 'https://boxnogor.xyz/' }
+  };
+  event.waitUntil(self.registration.showNotification(title, options));
+});
+
+self.addEventListener('notificationclick', function (event) {
+  event.notification.close();
+  var target = (event.notification.data && event.notification.data.url) ||
+    'https://boxnogor.xyz/';
+  event.waitUntil(
+    clients.matchAll({ type: 'window', includeUncontrolled: true })
+      .then(function (list) {
+        for (var i = 0; i < list.length; i++) {
+          if (list[i].url.indexOf(self.location.origin) === 0 && 'focus' in list[i]) {
+            return list[i].focus();
+          }
+        }
+        if (clients.openWindow) return clients.openWindow(target);
+      })
   );
 });

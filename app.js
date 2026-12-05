@@ -94,7 +94,18 @@
     math: icon('<rect x="5" y="2.5" width="14" height="19" rx="2"/><path d="M8.5 6.5h7M8.5 11h.01M12 11h.01M15.5 11h.01M8.5 14.5h.01M12 14.5h.01M15.5 14.5h.01M8.5 18h.01M12 18h.01M15.5 18h.01"/>'),
     memory: icon('<rect x="3.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="3.5" width="7" height="7" rx="1.5"/><rect x="3.5" y="13.5" width="7" height="7" rx="1.5"/><rect x="13.5" y="13.5" width="7" height="7" rx="1.5"/>'),
     crown: icon('<path d="m3 18 1.5-9L9 13l3-7 3 7 4.5-4L21 18z"/><path d="M4 21h16"/>'),
-    megaphone: icon('<path d="m3 11 14-5v12L3 13z"/><path d="M7 13v5a2 2 0 0 0 4 0v-3.5M20.5 9.5a4 4 0 0 1 0 5"/>')
+    globe: icon('<circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3c2.5 2.6 3.8 5.7 3.8 9S14.5 18.4 12 21c-2.5-2.6-3.8-5.7-3.8-9S9.5 5.6 12 3z"/>'),
+    book: icon('<path d="M4 19.5A2.5 2.5 0 0 1 6.5 17H20V4a2 2 0 0 0-2-2H6.5A2.5 2.5 0 0 0 4 4.5z"/><path d="M4 19.5A2.5 2.5 0 0 0 6.5 22H20v-5"/>'),
+    cake: icon('<path d="M4 21h16M5 21v-6a2 2 0 0 1 2-2h10a2 2 0 0 1 2 2v6"/><path d="M12 9V5M12 5a1.8 1.8 0 1 0 0-3.6A1.8 1.8 0 0 0 12 5zM5 17c1.5 1.2 3 1.2 4.5 0s3-1.2 4.5 0 3 1.2 4.5 0"/>'),
+    megaphone: icon('<path d="m3 11 14-5v12L3 13z"/><path d="M7 13v5a2 2 0 0 0 4 0v-3.5M20.5 9.5a4 4 0 0 1 0 5"/>'),
+    captcha: icon('<path d="M12 3l7 3v5c0 4.5-3 8.5-7 10-4-1.5-7-5.5-7-10V6z"/><path d="m9 12 2 2 4-4"/>'),
+    word: icon('<path d="M4 20 10 4l6 16M6.2 14h7.6M17 20l3.5-9L24 20" transform="translate(-1.5 0)"/>'),
+    truefalse: icon('<path d="m3 12.5 4.5 4.5L15 9.5"/><path d="m15.5 15.5 5 5M20.5 15.5l-5 5"/>'),
+    picture: icon('<rect x="3" y="4" width="18" height="16" rx="2"/><circle cx="9" cy="10" r="2"/><path d="m4 18 5.5-5.5 3 3L17 11l3 3.5"/>'),
+    typing: icon('<rect x="2.5" y="6" width="19" height="12" rx="2"/><path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M6 14h.01M18 14h.01M9 14h6"/>'),
+    search: icon('<circle cx="11" cy="11" r="7"/><path d="m20.5 20.5-4.8-4.8"/>'),
+    puzzle: icon('<path d="M9 4h4v3a2.5 2.5 0 1 0 3 0V4h4v6h-3a2.5 2.5 0 1 0 0 3h3v7H9v-3a2.5 2.5 0 1 0-3 0v3H4V9h3a2.5 2.5 0 1 0 2-2.6z" transform="translate(0.5 0)"/>'),
+    poll: icon('<path d="M4 20V10M10 20V4M16 20v-7M22 20H2"/><path d="m14.5 7.5 2 2 4-4.5"/>')
   };
   var LEDGER_LABELS = {
     referral: 'Referral bonus', quiz: 'Quiz', ad: 'Watch ads', youtube: 'YouTube task',
@@ -105,6 +116,12 @@
     contest: 'Quiz contest', luckydraw: 'Lucky draw',
     mystery: 'Mystery box', math: 'Math task', hourly: 'Hourly bonus',
     memory: 'Memory game', campaign: 'Campaign bonus', plan: 'Plan bonus',
+    visit: 'Website visit', article: 'Article reading', share: 'Share task',
+    refcontest: 'Referral contest', welcome: 'Welcome bonus',
+    birthday: 'Birthday bonus', gift: 'Gift shop', gift_refund: 'Gift refund',
+    captcha: 'Captcha task', word: 'Word game', truefalse: 'True / False',
+    picture: 'Picture quiz', typing: 'Typing task', search: 'Search task',
+    puzzle: 'Daily puzzle', poll: 'Poll vote',
     withdraw_request: 'Withdraw request',
     withdraw_refund: 'Withdraw refund', admin_adjust: 'Admin adjustment'
   };
@@ -132,6 +149,13 @@
   var adminQuizFilter = 'all'; // all | easy | medium | hard
   var editingPromoId = null, editingProofId = null;
   var selectedPlan = null; // plan id chosen on the plans page
+  var editingArticleId = null, editingGiftId = null;
+  var articleSession = null; // {sessionId, article, startedAt, result}
+  var shareRun = null; // {startedAt, sessionId}
+  var autoGrantAttempts = {}; // one welcome/birthday auto-claim try per user/day
+  var challengeSessions = {}; // kind -> {challengeId, payload..., result}
+  var puzzleResult = null;
+  var editingPollId = null;
 
   function loadLocalDb() {
     try {
@@ -157,7 +181,8 @@
       totalWithdrawn: u.totalWithdrawn, isAdmin: !!u.isAdmin, createdAt: u.createdAt,
       level: u.level || 1, checkinStreak: u.checkinStreak || 0,
       plan: u.plan || 'free', planExpiresAt: u.planExpiresAt || null,
-      telegramVerifyCode: u.telegramVerifyCode || ''
+      telegramVerifyCode: u.telegramVerifyCode || '',
+      dateOfBirth: u.dateOfBirth || null
     };
   }
 
@@ -165,6 +190,8 @@
     var uid = localSessionUserId();
     var me = uid ? C.findUser(db, uid) : null;
     if (me && me.banned) { localStorage.removeItem(SESSION_KEY); me = null; }
+    if (me && ((C.maybeWelcome && C.maybeWelcome(db, me)) ||
+        (C.maybeBirthday && C.maybeBirthday(db, me)))) saveLocalDb();
     S = {
       user: publicUser(me),
       settings: db.settings,
@@ -175,6 +202,18 @@
       socialTasks: db.socialTasks.filter(function (t) { return t.active; }),
       videoTasks: db.videoTasks.filter(function (t) { return t.active; }),
       proofTasks: db.proofTasks.filter(function (t) { return t.active; }),
+      visitTasks: (db.visitTasks || []).filter(function (t) { return t.active; }),
+      searchTasks: (db.searchTasks || []).filter(function (t) { return t.active; }),
+      polls: me && C.pollsForUser ? C.pollsForUser(db, me.id) : [],
+      puzzle: me && C.puzzleState ? C.puzzleState(db, me.id) : null,
+      articles: (db.articles || []).filter(function (a) { return a.active; })
+        .map(function (a) { return { id: a.id, title: a.title, seconds: a.seconds,
+          reward: a.reward, repeatMode: a.repeatMode, dailyLimit: a.dailyLimit }; }),
+      giftItems: (db.giftItems || []).filter(function (x) { return x.active; }),
+      giftOrders: me ? (db.giftOrders || []).filter(function (o) { return o.userId === me.id; }).slice().reverse() : [],
+      welcome: me && C.welcomeState ? C.welcomeState(db, me.id) : null,
+      birthday: me && C.birthdayState ? C.birthdayState(db, me.id) : null,
+      refContest: me && C.refContestInfo ? C.refContestInfo(db, me.id) : null,
       proofSubmissions: me ? db.proofSubmissions.filter(function (s) { return s.userId === me.id; }).slice().reverse() : [],
       ledger: me ? db.ledger.filter(function (l) { return l.userId === me.id; }).slice().reverse() : [],
       withdraws: me ? db.withdraws.filter(function (w) { return w.userId === me.id; }).slice().reverse() : [],
@@ -205,6 +244,8 @@
       hourly: me ? C.hourlyState(db, me.id) : null,
       notifications: me ? C.notificationsFor(db, me.id).list : [],
       unreadNotifications: me ? C.notificationsFor(db, me.id).unread : 0,
+      pushPublicKey: me && C.pushState ? C.pushState(db, me.id).pushPublicKey : '',
+      pushSubscribed: !!(me && C.pushState && C.pushState(db, me.id).pushSubscribed),
       contest: me ? C.contestInfo(db, me.id) : null,
       claims: me ? db.claims.filter(function (c) { return c.userId === me.id; }) : [],
       checkin: me ? C.checkinState(db, me.id) : null,
@@ -238,6 +279,38 @@
         }),
         quizQuestions: db.quizQuestions, adTasks: db.adTasks, ytTasks: db.ytTasks,
         socialTasks: db.socialTasks, videoTasks: db.videoTasks,
+        visitTasks: db.visitTasks || [], articles: db.articles || [],
+        searchTasks: db.searchTasks || [],
+        polls: (db.polls || []).slice().reverse().map(function (poll) {
+          var votes = (db.pollVotes || []).filter(function (v) {
+            return v.pollId === poll.id;
+          });
+          return Object.assign({}, poll, {
+            totalVotes: votes.length,
+            counts: poll.options.map(function (opt, i) {
+              return votes.filter(function (v) {
+                return v.optionIndex === i;
+              }).length;
+            })
+          });
+        }),
+        puzzleOverride: db.puzzleOverride || null,
+        puzzleToday: C.puzzleForDate
+          ? C.puzzleForDate(db, C.dhakaDate()) : null,
+        giftItems: db.giftItems || [],
+        giftOrders: (db.giftOrders || []).slice().reverse().map(function (o) {
+          var u = C.findUser(db, o.userId);
+          return Object.assign({}, o, { userName: u ? u.name : '', userPhone: u ? u.phone : '' });
+        }),
+        refContest: {
+          current: C.refContestInfo(db, null),
+          previousStandings: C.refContestStandings(db,
+            C.refContestInfo(db, null).previousWeekStart, null),
+          awards: (db.refContestAwards || []).slice().reverse().slice(0, 20).map(function (a) {
+            var u = C.findUser(db, a.userId);
+            return Object.assign({}, a, { userName: u ? u.name : '' });
+          })
+        },
         promoCodes: db.promoCodes.slice().reverse(),
         proofTasks: db.proofTasks,
         proofSubmissions: db.proofSubmissions.slice().reverse().map(function (s) {
@@ -260,6 +333,8 @@
             return Object.assign({}, d, { userName: u ? u.name : '' });
           })
         },
+        pushSubscriberCount: (db.pushSubscriptions || []).length,
+        pushQueue: (db.pushQueue || []).slice().reverse().slice(0, 20),
         report7: C.report7(db),
         notifications: db.notifications.slice().reverse().slice(0, 50).map(function (n) {
           var u = n.userId ? C.findUser(db, n.userId) : null;
@@ -310,11 +385,15 @@
   function emptyState() {
     return { user: null, settings: C.defaultSettings(), quizQuestions: [], adTasks: [], ytTasks: [],
       socialTasks: [], videoTasks: [], proofTasks: [], proofSubmissions: [],
+      visitTasks: [], articles: [], giftItems: [], giftOrders: [],
+      searchTasks: [], polls: [], puzzle: null,
+      welcome: null, birthday: null, refContest: null,
       ledger: [], withdraws: [], referrals: [], claims: [],
       commissionTotal: 0, commission2Total: 0, tickets: [], luckyDraw: null,
       minWithdrawForUser: null, hasWithdrawnBefore: false, planInfo: null,
       effectiveDailyLimits: null, earnedToday: 0, dailyEarningCap: 0,
       hourly: null, notifications: [], unreadNotifications: 0, contest: null,
+      pushPublicKey: '', pushSubscribed: false,
       checkin: null, mission: null, leaderboard: null,
       quizTier: null, quizCorrectTotal: 0, quizNextTierAt: null,
       quizLeftToday: null, quizDailyLimitForUser: null, admin: null };
@@ -366,10 +445,55 @@
   function refreshSupabaseState() {
     if (!sbSession()) {
       S = emptyState();
-      return Promise.resolve();
+      // Public, read-only ticker settings so the headline bar also
+      // works on the login screen. Fail soft to the built-in default
+      // if the v9 migration has not been applied yet.
+      return sbRpc('bd_public_ticker', {}).then(function (ticker) {
+        if (ticker && typeof ticker === 'object') {
+          if (ticker.tickerEnabled !== undefined) {
+            S.settings.tickerEnabled = ticker.tickerEnabled;
+          }
+          if (ticker.tickerText !== undefined) {
+            S.settings.tickerText = ticker.tickerText;
+          }
+          if (ticker.tickerSpeed !== undefined) {
+            S.settings.tickerSpeed = ticker.tickerSpeed;
+          }
+        }
+      }).catch(function () { /* keep default ticker */ });
     }
-    return sbRpc('bd_my_state', {}).then(function (state) {
-      S = normalizeState(state);
+    var loadState = function () {
+      return sbRpc('bd_my_state', {}).then(function (state) {
+        S = normalizeState(state);
+      });
+    };
+    return loadState().then(function () {
+      // Auto-grant on first state load / after the final welcome
+      // step (including a 0-TK spin or scratch). The server checks
+      // eligibility again; attempts are capped once per user/day so
+      // a server error can never cause a refresh loop.
+      if (!S.user) return null;
+      var today = C.dhakaDate();
+      var jobs = [];
+      if (S.welcome && S.welcome.complete && S.welcome.eligible &&
+          !S.welcome.granted) {
+        var wKey = S.user.id + ':welcome:' + today;
+        if (!autoGrantAttempts[wKey]) {
+          autoGrantAttempts[wKey] = true;
+          jobs.push(sbRpc('bd_claim_welcome', {}).catch(function () { return null; }));
+        }
+      }
+      if (S.birthday && S.birthday.isBirthday &&
+          !S.birthday.grantedThisYear) {
+        var bKey = S.user.id + ':birthday:' + today;
+        if (!autoGrantAttempts[bKey]) {
+          autoGrantAttempts[bKey] = true;
+          jobs.push(sbRpc('bd_claim_birthday', {}).catch(function () { return null; }));
+        }
+      }
+      if (!jobs.length) return null;
+      return Promise.all(jobs).then(loadState);
+    }).then(function () {
       if (S.user && S.user.isAdmin && location.hash.indexOf('#admin') === 0) {
         return sbRpc('bd_admin_state', {}).then(function (admin) { S.admin = admin; });
       }
@@ -384,7 +508,8 @@
     return Promise.resolve();
   }
   function refreshAndRender() {
-    return refresh().then(render).catch(function (err) { toast(err.message); render(); });
+    return refresh().then(function () { render(); syncPushSubscription(); })
+      .catch(function (err) { toast(err.message); render(); });
   }
 
   /* ---------------- shared view bits ---------------- */
@@ -414,6 +539,125 @@
       String(S.settings.telegramUrl || '').trim();
   }
   function isInApk() { return location.protocol === 'file:'; }
+
+  /* ---------------- Web Push notifications (v8) ----------------
+     Works for PWA-installed / site users on Android Chrome after
+     they tap Enable. Inside the WebView APK there is no PushManager
+     (APK push needs Firebase FCM), so the card explains that.
+     No VAPID public key configured = feature hidden. */
+  function pushPublicKey() {
+    return String((S && S.pushPublicKey) || CFG.vapidPublicKey || '').trim();
+  }
+  function pushSupported() {
+    return 'serviceWorker' in navigator && 'PushManager' in window &&
+      'Notification' in window && location.protocol === 'https:';
+  }
+  function urlBase64ToUint8Array(base64String) {
+    var padding = '='.repeat((4 - base64String.length % 4) % 4);
+    var base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+    var raw = window.atob(base64);
+    var out = new Uint8Array(raw.length);
+    for (var i = 0; i < raw.length; i++) out[i] = raw.charCodeAt(i);
+    return out;
+  }
+  function pushCard() {
+    if (!S.user || !pushPublicKey()) return '';
+    if (!pushSupported()) {
+      return '<div class="card"><div class="row"><span class="ic">' + ICONS.bell + '</span>' +
+        '<div class="grow"><h3 style="margin:0">Push notifications</h3>' +
+        '<div class="small muted">Open boxnogor.xyz in Chrome and install the app ' +
+        'to get notifications on your phone.</div></div></div></div>';
+    }
+    if (Notification.permission === 'denied') {
+      return '<div class="card"><div class="row"><span class="ic">' + ICONS.bell + '</span>' +
+        '<div class="grow"><h3 style="margin:0">Push notifications are blocked</h3>' +
+        '<div class="small muted">Allow notifications for this site in your ' +
+        'browser settings to receive updates.</div></div></div></div>';
+    }
+    if (S.pushSubscribed && Notification.permission === 'granted') {
+      return '<div class="card"><div class="row"><span class="ic">' + ICONS.bell + '</span>' +
+        '<div class="grow"><h3 style="margin:0">Push notifications on</h3>' +
+        '<div class="small muted">Admin updates will reach this phone.</div></div>' +
+        '<button class="btn plain small-btn" data-action="push-disable">Turn off</button></div></div>';
+    }
+    return '<div class="card"><div class="row"><span class="ic">' + ICONS.bell + '</span>' +
+      '<div class="grow"><h3 style="margin:0">Enable notifications</h3>' +
+      '<div class="small muted">Get payment and new-task updates on your phone.</div></div>' +
+      '<button class="btn gold small-btn" data-action="push-enable">' +
+      ICONS.bell + ' Enable</button></div></div>';
+  }
+  function savePushSubscription(sub) {
+    var json = sub.toJSON ? sub.toJSON() : sub;
+    var keys = json.keys || {};
+    if (SUPABASE_MODE) {
+      return sbRpc('bd_save_push_subscription', {
+        p_endpoint: json.endpoint, p_p256dh: keys.p256dh, p_auth: keys.auth
+      });
+    }
+    var res = C.savePushSubscription(db, S.user.id, {
+      endpoint: json.endpoint, p256dh: keys.p256dh, auth: keys.auth
+    });
+    if (res && res.ok === false) throw new Error(res.error);
+    saveLocalDb();
+    return Promise.resolve(res);
+  }
+  function enablePush() {
+    if (!pushSupported()) { toast('Push is not supported in this browser.'); return; }
+    Notification.requestPermission().then(function (perm) {
+      if (perm !== 'granted') { toast('Notification permission was not given.'); render(); return null; }
+      return navigator.serviceWorker.ready.then(function (reg) {
+        return reg.pushManager.getSubscription().then(function (existing) {
+          return existing || reg.pushManager.subscribe({
+            userVisibleOnly: true,
+            applicationServerKey: urlBase64ToUint8Array(pushPublicKey())
+          });
+        });
+      }).then(function (sub) {
+        return savePushSubscription(sub).then(function () {
+          S.pushSubscribed = true;
+          toast('Push notifications enabled.');
+          render();
+        });
+      });
+    }).catch(function (e) { toast(e.message || 'Could not enable notifications.'); });
+  }
+  function disablePush() {
+    if (!pushSupported()) { S.pushSubscribed = false; render(); return; }
+    navigator.serviceWorker.ready.then(function (reg) {
+      return reg.pushManager.getSubscription();
+    }).then(function (sub) {
+      var endpoint = sub ? sub.endpoint : '';
+      var done = function () {
+        if (SUPABASE_MODE) {
+          return sbRpc('bd_delete_push_subscription', { p_endpoint: endpoint });
+        }
+        C.deletePushSubscription(db, S.user.id, endpoint);
+        saveLocalDb();
+        return Promise.resolve();
+      };
+      return (sub ? sub.unsubscribe() : Promise.resolve(true)).then(done);
+    }).then(function () {
+      S.pushSubscribed = false;
+      toast('Push notifications turned off.');
+      render();
+    }).catch(function (e) { toast(e.message || 'Could not turn off notifications.'); });
+  }
+  var pushSyncedFor = null;
+  function syncPushSubscription() {
+    // If this browser already has a subscription (e.g. after login
+    // on a shared phone), attach it to the current account.
+    if (!S.user || !pushPublicKey() || !pushSupported()) return;
+    if (Notification.permission !== 'granted') return;
+    if (pushSyncedFor === S.user.id) return;
+    pushSyncedFor = S.user.id;
+    navigator.serviceWorker.ready.then(function (reg) {
+      return reg.pushManager.getSubscription();
+    }).then(function (sub) {
+      if (sub) return savePushSubscription(sub).then(function () {
+        if (!S.pushSubscribed) { S.pushSubscribed = true; render(); }
+      });
+    }).catch(function () { /* push sync is best-effort */ });
+  }
   function apkDownloadCard() {
     if (isInApk()) {
       var site = String(CFG.siteUrl || 'https://boxnogor.xyz').replace(/\/+$/, '');
@@ -434,6 +678,34 @@
       ? '<span class="mode-pill">Database connected</span>'
       : '<span class="mode-pill local" title="Data stays in this browser">Local preview mode</span>';
   }
+  function tickerHtml() {
+    var settings = (S && S.settings) || {};
+    var enabled = settings.tickerEnabled === undefined ||
+      settings.tickerEnabled === true || settings.tickerEnabled === 1 ||
+      settings.tickerEnabled === '1' || settings.tickerEnabled === 'true';
+    var text = String(settings.tickerText == null ? '' : settings.tickerText)
+      .replace(/\s+/g, ' ').trim().slice(0, 300);
+    if (!enabled || !text) return '';
+    var speed = Math.floor(Number(settings.tickerSpeed));
+    if (isNaN(speed)) speed = 24;
+    speed = Math.min(120, Math.max(8, speed));
+    // Repeat short headlines inside each half so the loop has no
+    // empty gap on wide screens; two identical halves make the
+    // -50% marquee loop seamless.
+    var repeats = Math.max(1, Math.ceil(140 / Math.max(1, text.length)));
+    var half = '';
+    for (var i = 0; i < repeats; i++) {
+      half += '<span class="ticker-item">' + esc(text) + '</span>';
+    }
+    return '<div class="ticker-bar" role="region" aria-label="Updates">' +
+      '<span class="ticker-label">UPDATE</span>' +
+      '<div class="ticker-viewport" tabindex="0" aria-label="' + esc(text) + '">' +
+      '<div class="ticker-track" style="animation-duration:' +
+        (speed * repeats) + 's">' +
+      '<div class="ticker-half">' + half + '</div>' +
+      '<div class="ticker-half" aria-hidden="true">' + half + '</div>' +
+      '</div></div></div>';
+  }
   function renderTopbar() {
     var isAdmin = location.hash.indexOf('#admin') === 0;
     $('#topbar').innerHTML =
@@ -453,7 +725,7 @@
             '</button>' : '') + modePill() +
         (S && S.user && !isAdmin
           ? '<span class="balance-pill">' + ICONS.wallet + money(S.user.balance) + '</span>' : '') +
-      '</div>';
+      '</div>' + (isAdmin ? '' : tickerHtml());
   }
   function renderBottomNav() {
     var nav = $('#bottomNav');
@@ -822,6 +1094,14 @@
     var mathLeft = Math.max(0, effectiveLimit(s.mathDailyLimit == null ? 10 : s.mathDailyLimit, 'math') - claimsToday('math').length);
     var memoryLeft = Math.max(0, effectiveLimit(s.memoryDailyLimit == null ? 3 : s.memoryDailyLimit, 'memory') - claimsToday('memory').length);
     var hourlyLeft = Math.max(0, effectiveLimit(s.hourlyDailyLimit == null ? 8 : s.hourlyDailyLimit, 'hourly') - claimsToday('hourly').length);
+    var captchaLeft = challengeLeft('captcha').left;
+    var wordLeft = challengeLeft('word').left;
+    var truefalseLeft = challengeLeft('truefalse').left;
+    var pictureLeft = challengeLeft('picture').left;
+    var typingLeft = challengeLeft('typing').left;
+    var pollOpen = (S.polls || []).filter(function (p) {
+      return !p.voted && !p.ended;
+    }).length;
     var html = '';
     if (s.notice) html += '<div class="notice-box">' + esc(s.notice) + '</div>';
     html += campaignBanner();
@@ -833,8 +1113,11 @@
         '<div><div class="n">' + money(u.totalWithdrawn) + '</div><div class="t">Total withdrawn</div></div>' +
         '<div><div class="n">' + S.referrals.length + ' people</div><div class="t">Referred</div></div>' +
       '</div></div>';
+    html += welcomeCard();
+    html += birthdayCard();
     html += capLine();
     html += planCard();
+    html += pushCard();
     html += checkinMissionCard();
     html += '<h3 style="margin:4px 2px 10px">Today\'s earning tasks</h3><div class="earn-grid">' +
       earnTile('quiz', ICONS.quiz, false, 'Play quiz',
@@ -855,8 +1138,20 @@
       earnTile('math', ICONS.math, false, 'Math task', 'Per correct answer ' + money(s.mathReward == null ? 0.5 : s.mathReward), mathLeft + ' left today') +
       earnTile('memory', ICONS.memory, true, 'Memory game', 'Remember numbers to win ' + money(s.memoryReward == null ? 1 : s.memoryReward), memoryLeft + ' rounds left today') +
       earnTile('hourly', ICONS.clock, false, 'Hourly bonus', 'Every hour ' + money(s.hourlyBonus == null ? 0.5 : s.hourlyBonus), hourlyLeft + ' left today') +
+      earnTile('visit', ICONS.globe, true, 'Website visit', 'Visit websites to earn', (S.visitTasks || []).length ? (S.visitTasks || []).length + ' websites available' : 'Coming soon') +
+      earnTile('article', ICONS.book, false, 'Read articles', 'Read and answer to earn', (S.articles || []).length ? (S.articles || []).length + ' articles available' : 'Coming soon') +
+      earnTile('share', ICONS.social, true, 'Share task', 'Share the app daily', claimsToday('share').length ? 'Claimed today' : money(s.shareReward == null ? 1 : s.shareReward) + ' today') +
+      earnTile('gift', ICONS.gift, false, 'Gift shop', 'Buy gifts with balance', (S.giftItems || []).length ? (S.giftItems || []).length + ' gifts available' : 'Coming soon') +
+      earnTile('captcha', ICONS.captcha, true, 'Captcha task', 'Type the code to earn ' + money(s.captchaReward == null ? 0.5 : s.captchaReward), captchaLeft + ' left today') +
+      earnTile('word', ICONS.word, false, 'Word game', 'Unscramble the word to earn ' + money(s.wordReward == null ? 1 : s.wordReward), wordLeft + ' left today') +
+      earnTile('truefalse', ICONS.truefalse, true, 'True / False', 'Quick answers earn ' + money(s.trueFalseReward == null ? 0.5 : s.trueFalseReward), truefalseLeft + ' left today') +
+      earnTile('picture', ICONS.picture, false, 'Picture quiz', 'Guess the picture to earn ' + money(s.pictureReward == null ? 1 : s.pictureReward), pictureLeft + ' left today') +
+      earnTile('typing', ICONS.typing, true, 'Typing task', 'Type the sentence to earn ' + money(s.typingReward == null ? 1 : s.typingReward), typingLeft + ' left today') +
+      earnTile('search', ICONS.search, false, 'Search task', 'Search on Google to earn', (S.searchTasks || []).length ? (S.searchTasks || []).length + ' searches available' : 'Coming soon') +
+      earnTile('puzzle', ICONS.puzzle, true, 'Daily puzzle', 'Solve today\'s riddle to win ' + money(s.puzzleReward == null ? 5 : s.puzzleReward), S.puzzle ? (S.puzzle.solved ? 'Solved today' : S.puzzle.attemptsLeft + ' attempts left') : '') +
+      earnTile('poll', ICONS.poll, false, 'Poll / Vote', 'Vote in polls to earn', pollOpen ? pollOpen + ' polls open' : ((S.polls || []).length ? 'No open polls' : 'Coming soon')) +
       '</div>';
-    html += luckyDrawCard() + contestCard() + leaderboardCard() + promoCard() + apkDownloadCard() + supportCard();
+    html += luckyDrawCard() + contestCard() + refContestCard() + leaderboardCard() + promoCard() + apkDownloadCard() + supportCard();
     html += '<div class="card mt"><div class="row"><div class="grow">' +
       '<h3>Refer a friend, get ' + money(s.referralBonus) + '</h3>' +
       '<p class="muted small" style="margin:0">When a friend opens an account with your code, joins Telegram and finishes their first earning task, ' +
@@ -880,7 +1175,13 @@
     var tabs = [['quiz', 'Quiz'], ['ad', 'Watch Ads'], ['youtube', 'YouTube'], ['spin', 'Spin'],
       ['scratch', 'Scratch Card'], ['mystery', 'Mystery Box'], ['math', 'Math Task'],
       ['memory', 'Memory Game'], ['hourly', 'Hourly Bonus'],
-      ['social', 'Social Tasks'], ['video', 'Watch Videos'], ['proof', 'Proof Tasks']];
+      ['social', 'Social Tasks'], ['video', 'Watch Videos'], ['proof', 'Proof Tasks'],
+      ['visit', 'Website Visit'], ['article', 'Read Articles'],
+      ['share', 'Share Task'], ['gift', 'Gift Shop'],
+      ['captcha', 'Captcha'], ['word', 'Word Game'],
+      ['truefalse', 'True / False'], ['picture', 'Picture Quiz'],
+      ['typing', 'Typing'], ['search', 'Search Task'],
+      ['puzzle', 'Daily Puzzle'], ['poll', 'Poll / Vote']];
     return '<div class="chips">' + tabs.map(function (t) {
       return '<button class="chip' + (earnTab === t[0] ? ' active' : '') + '" data-action="earn-tab" data-tab="' + t[0] + '">' + t[1] + '</button>';
     }).join('') + '</div>';
@@ -899,6 +1200,16 @@
     else if (earnTab === 'math') body = mathView();
     else if (earnTab === 'memory') body = memoryView();
     else if (earnTab === 'hourly') body = hourlyView();
+    else if (earnTab === 'visit') body = taskListView('visit');
+    else if (earnTab === 'article') body = articleView();
+    else if (earnTab === 'share') body = shareView();
+    else if (earnTab === 'gift') body = giftShopView();
+    else if (earnTab === 'captcha' || earnTab === 'word' ||
+             earnTab === 'truefalse' || earnTab === 'picture' ||
+             earnTab === 'typing') body = challengeView(earnTab);
+    else if (earnTab === 'search') body = taskListView('search');
+    else if (earnTab === 'puzzle') body = puzzleView();
+    else if (earnTab === 'poll') body = pollView();
     return '<h2 style="margin:2px 2px 12px">Earn</h2>' + capLine() + earnChips() + body;
   }
 
@@ -1115,7 +1426,11 @@
       social: { tasks: S.socialTasks, title: 'Social tasks', btn: 'Open task',
         desc: 'Open the link, follow or join, then claim when the wait is over.' },
       video: { tasks: S.videoTasks, title: 'Earn by watching videos', btn: 'Open video',
-        desc: 'Open the video, watch for the full time, then claim.' }
+        desc: 'Open the video, watch for the full time, then claim.' },
+      visit: { tasks: S.visitTasks || [], title: 'Visit websites', btn: 'Visit website',
+        desc: 'Open the website, stay for the full time, then claim.' },
+      search: { tasks: S.searchTasks || [], title: 'Search tasks', btn: 'Search on Google',
+        desc: 'Tap the button to open a Google search for the keyword. Look through the results, wait for the full time, then claim.' }
     }[kind];
     var tasks = conf.tasks || [];
     var head = '<div class="card task-card-head" style="padding-right:44px"><img class="task-logo-badge" src="logo-192.png" alt=""><h2>' + conf.title + '</h2>' +
@@ -1132,7 +1447,7 @@
       if (kind === 'ad') done = todayThis > 0;
       else if (kind === 'youtube') done = everThis;
       else if (kind === 'social') done = t.repeatMode === 'once' ? everThis : todayThis >= effectiveLimit(1);
-      else if (kind === 'video') { done = todayThis >= effectiveLimit(Math.max(1, t.dailyLimit || 1)); doneText = 'Daily limit reached'; }
+      else if (kind === 'video' || kind === 'visit' || kind === 'search') { done = todayThis >= effectiveLimit(Math.max(1, t.dailyLimit || 1)); doneText = 'Daily limit reached'; }
       var run = taskRuns[t.id];
       var btn;
       if (done) btn = '<span class="badge green">' + doneText + '</span>';
@@ -1140,7 +1455,7 @@
       else btn = '<button class="btn small-btn" data-action="task-start" data-kind="' + kind + '" data-id="' + t.id + '">' + conf.btn + '</button>';
       var meta = (t.platform ? esc(t.platform) + ' • ' : '') + t.seconds + ' second wait • Reward <b>' + money(t.reward) + '</b>' +
         (kind === 'social' ? (t.repeatMode === 'once' ? ' • Once only' : ' • Daily') : '') +
-        (kind === 'video' ? ' • ' + effectiveLimit(Math.max(1, t.dailyLimit || 1)) + ' per day (' + todayThis + ' done)' : '');
+        ((kind === 'video' || kind === 'visit' || kind === 'search') ? ' • ' + effectiveLimit(Math.max(1, t.dailyLimit || 1)) + ' per day (' + todayThis + ' done)' : '');
       return '<div class="card task-card-head" style="padding-right:44px"><img class="task-logo-badge" src="logo-192.png" alt=""><div class="row"><div class="grow">' +
         '<div class="title" style="font-weight:700">' + esc(t.title) + '</div>' +
         '<div class="small muted">' + meta + '</div></div>' +
@@ -1402,7 +1717,531 @@
     return html;
   }
 
+
+  /* ---------- v9: welcome / birthday / referral contest cards ---------- */
+  function welcomeCard() {
+    var w = S.welcome;
+    if (!w || !w.show) return '';
+    var rows = w.steps.map(function (st) {
+      return '<div class="list-row"><span class="ic' + (st.done ? '' : ' gold-bg') + '">' +
+        (st.done ? ICONS.check : ICONS.clock) + '</span>' +
+        '<div class="grow"><div class="title">' + esc(st.label) + '</div></div>' +
+        (st.done ? '<span class="badge green">Done</span>'
+                 : '<span class="badge gold">Pending</span>') + '</div>';
+    }).join('');
+    return '<div class="card" style="position:relative;padding-right:44px">' +
+      '<img class="card-logo-badge" src="logo-192.png" alt="">' +
+      '<div class="row"><span class="ic gold-bg">' + ICONS.gift + '</span>' +
+      '<div class="grow"><h3 style="margin:0">Welcome bonus ' + money(w.bonus) + '</h3>' +
+      '<div class="small muted">Finish all ' + w.totalSteps + ' tasks within ' +
+      w.days + ' days of joining (' + w.daysLeft + ' day(s) left) and the bonus ' +
+      'is added automatically. Progress: <b>' + w.doneCount + '/' + w.totalSteps +
+      '</b></div></div></div>' + rows + '</div>';
+  }
+  function birthdayCard() {
+    var b = S.birthday;
+    if (!b || !b.isBirthday || b.grantedThisYear) return '';
+    return '<div class="card campaign-card" style="position:relative;padding-right:44px">' +
+      '<img class="card-logo-badge" src="logo-192.png" alt="">' +
+      '<div class="row"><span class="ic gold-bg">' + ICONS.cake + '</span>' +
+      '<div class="grow"><h3 style="margin:0">Happy birthday!</h3>' +
+      '<div class="small muted">Claim your birthday bonus of <b>' +
+      money(b.bonus) + '</b> today.</div></div>' +
+      '<button class="btn gold small-btn" data-action="birthday-claim">Claim ' +
+      money(b.bonus) + '</button></div></div>';
+  }
+  function refContestCard() {
+    var c = S.refContest;
+    if (!c) return '';
+    var prizes = c.prizes || [300, 150, 75];
+    var rows = (c.standings || []).length ? c.standings.map(function (r) {
+      return '<div class="list-row"><span class="rank">' + r.rank + '</span>' +
+        '<div class="grow"><div class="title">' + esc(r.name) + '</div></div>' +
+        '<b>' + r.count + ' referrals</b>' +
+        (r.rank <= 3 ? '<span class="badge gold">' + money(prizes[r.rank - 1]) + '</span>' : '') +
+        '</div>';
+    }).join('') : '<p class="muted small">No paid referrals this week yet — be the first!</p>';
+    var prev = (c.previousWinners || []).length
+      ? '<hr class="sep"><h4>Last week winners</h4>' + c.previousWinners.map(function (w) {
+          return '<div class="list-row"><span class="rank">' + w.rank + '</span>' +
+            '<div class="grow"><div class="title">' + esc(w.name) + '</div>' +
+            '<div class="small muted">' + w.count + ' referrals</div></div>' +
+            '<b>' + money(w.amount) + '</b></div>';
+        }).join('')
+      : '';
+    return '<div class="card" style="position:relative;padding-right:44px">' +
+      '<img class="card-logo-badge" src="logo-192.png" alt="">' +
+      '<div class="row"><span class="ic gold-bg">' + ICONS.trophy + '</span>' +
+      '<div class="grow"><h3 style="margin:0">Weekly referral contest</h3>' +
+      '<div class="small muted">Mon–Sun (Dhaka time) • Most paid referrals win • ' +
+      '1st ' + money(prizes[0]) + ', 2nd ' + money(prizes[1]) + ', 3rd ' +
+      money(prizes[2]) + '</div></div></div>' +
+      '<p class="small" style="margin:10px 0 4px">Your paid referrals this week: <b>' +
+      (c.myCount || 0) + '</b>' +
+      (c.myRank ? ' • Rank: <b>' + c.myRank + '</b>' : '') + '</p>' + rows + prev +
+      '<p class="small muted mt">A referral counts when the bonus is paid ' +
+      '(friend joins Telegram and finishes a first earning task).</p></div>';
+  }
+
+  /* ---------- v9: article / share / gift views ---------- */
+  function articleView() {
+    var head = '<div class="card task-card-head" style="padding-right:44px">' +
+      '<img class="task-logo-badge" src="logo-192.png" alt=""><h2>Read articles</h2>' +
+      '<p class="muted" style="margin:0">Read the article for the full time, then ' +
+      'answer the question. Correct answer = reward.</p></div>';
+    if (articleSession) {
+      var a = articleSession;
+      if (a.result) {
+        return head + '<div class="card center"><h3>' +
+          (a.result.correct ? 'Correct answer!' : 'Wrong answer') + '</h3>' +
+          '<p class="muted">' + (a.result.correct
+            ? money(a.result.reward) + ' has been added to your balance.'
+            : 'No reward this time. The attempt is counted for today.') + '</p>' +
+          '<button class="btn" data-action="article-close">Back to articles</button></div>';
+      }
+      var remain = Math.ceil(a.seconds - (Date.now() - a.startedAt) / 1000);
+      var paras = String(a.body || '').split(/\n+/).map(function (para) {
+        return '<p>' + esc(para) + '</p>';
+      }).join('');
+      return head + '<div class="card"><h3>' + esc(a.title) + '</h3>' + paras +
+        '<hr class="sep"><h4>' + esc(a.question) + '</h4>' +
+        '<div class="quiz-options">' + (a.options || []).map(function (opt, i) {
+          return '<button class="btn plain block" style="margin:6px 0;text-align:left" ' +
+            'data-action="article-answer" data-option="' + i + '" ' +
+            (remain > 0 ? 'disabled' : '') + '>' + esc(opt) + '</button>';
+        }).join('') + '</div>' +
+        (remain > 0
+          ? '<p class="small muted center" id="articleCountdown" data-ready="' +
+            (a.startedAt + a.seconds * 1000) + '">Please read… answers unlock in ' +
+            remain + ' seconds</p>'
+          : '<p class="small muted center">Choose the correct answer.</p>') +
+        '<p class="center"><button class="btn plain small-btn" data-action="article-close">Cancel</button></p></div>';
+    }
+    var arts = S.articles || [];
+    if (!arts.length) {
+      return head + '<div class="card"><div class="empty">' +
+        '<div class="big">No articles have been added yet</div>' +
+        'Articles will appear here as soon as the admin adds them.</div></div>';
+    }
+    var todayClaims = claimsToday('article');
+    return head + arts.map(function (t) {
+      var todayThis = todayClaims.filter(function (c) { return c.refId === t.id; }).length;
+      var everThis = (S.claims || []).some(function (c) {
+        return c.kind === 'article' && c.refId === t.id;
+      });
+      var limit = effectiveLimit(Math.max(1, t.dailyLimit || 1));
+      var done = t.repeatMode === 'once' ? everThis : todayThis >= limit;
+      return '<div class="card task-card-head" style="padding-right:44px">' +
+        '<img class="task-logo-badge" src="logo-192.png" alt="">' +
+        '<div class="row"><div class="grow">' +
+        '<div class="title" style="font-weight:700">' + esc(t.title) + '</div>' +
+        '<div class="small muted">' + t.seconds + ' second read • Reward <b>' +
+        money(t.reward) + '</b>' +
+        (t.repeatMode === 'once' ? ' • Once only'
+          : ' • ' + limit + ' per day (' + todayThis + ' done)') +
+        '</div></div>' +
+        (done ? '<span class="badge green">' +
+            (t.repeatMode === 'once' ? 'Completed' : 'Daily limit reached') + '</span>'
+          : '<button class="btn small-btn" data-action="article-start" data-id="' +
+            t.id + '">Read article</button>') +
+        '</div></div>';
+    }).join('');
+  }
+  function shareView() {
+    var s = S.settings;
+    var done = claimsToday('share').length > 0;
+    var remain = shareRun
+      ? Math.ceil(10 - (Date.now() - shareRun.startedAt) / 1000) : 0;
+    return '<div class="card center task-card-head">' +
+      '<img class="task-logo-badge" src="logo-192.png" alt="">' +
+      '<h2>Daily share task</h2>' +
+      '<p class="muted">Share BD INCOME with your friends on Facebook or WhatsApp ' +
+      'and earn <b>' + money(s.shareReward == null ? 1 : s.shareReward) +
+      '</b> once a day.</p>' +
+      (done
+        ? '<span class="badge green">Claimed today</span>' +
+          '<p class="small muted mt">Come back tomorrow for another share reward.</p>'
+        : shareRun
+          ? '<button class="btn gold" id="shareClaimBtn" data-action="share-claim" ' +
+            (remain > 0 ? 'disabled' : '') + '>' +
+            (remain > 0 ? 'Please wait… ' + remain + ' seconds' : 'Claim reward') +
+            '</button>' +
+            '<p class="small muted mt">Thanks for sharing! Claim when the wait is over.</p>'
+          : '<button class="btn gold" data-action="share-start">' + ICONS.social +
+            ' Share now</button>') +
+      '</div>';
+  }
+  function giftShopView() {
+    var items = S.giftItems || [];
+    var orders = S.giftOrders || [];
+    var html = '<div class="card task-card-head" style="padding-right:44px">' +
+      '<img class="task-logo-badge" src="logo-192.png" alt=""><h2>Gift shop</h2>' +
+      '<p class="muted" style="margin:0">Buy recharge packs and gifts with your ' +
+      'balance (' + money(S.user.balance) + '). The admin delivers after your order.</p></div>';
+    if (!items.length) {
+      html += '<div class="card"><div class="empty">' +
+        '<div class="big">The gift shop is empty</div>' +
+        'Gifts will appear here as soon as the admin adds them.</div></div>';
+    } else {
+      html += items.map(function (x) {
+        var out = (x.stock || 0) <= 0;
+        var afford = S.user.balance >= x.price;
+        return '<div class="card task-card-head" style="padding-right:44px">' +
+          '<img class="task-logo-badge" src="logo-192.png" alt="">' +
+          '<div class="row"><span class="ic gold-bg">' + ICONS.gift + '</span>' +
+          '<div class="grow"><div class="title" style="font-weight:700">' +
+          esc(x.name) + '</div>' +
+          '<div class="small muted">' + esc(x.description || '') + '</div>' +
+          '<div class="small muted">Stock: ' + (x.stock || 0) + '</div></div>' +
+          '<div style="text-align:right"><div style="font-weight:700">' +
+          money(x.price) + '</div>' +
+          (out ? '<span class="badge red">Out of stock</span>'
+            : '<button class="btn gold small-btn" data-action="gift-buy" data-id="' +
+              x.id + '" ' + (afford ? '' : 'disabled') + '>Buy</button>') +
+          '</div></div>' +
+          (!out && !afford
+            ? '<p class="small muted mt">You need ' + money(x.price - S.user.balance) +
+              ' more balance for this gift.</p>' : '') +
+          '</div>';
+      }).join('');
+    }
+    if (orders.length) {
+      html += '<div class="card"><h3>My gift orders</h3>' + orders.map(function (o) {
+        var badge = o.status === 'fulfilled' ? '<span class="badge green">Delivered</span>'
+          : o.status === 'rejected' ? '<span class="badge red">Cancelled &amp; refunded</span>'
+          : '<span class="badge gold">Pending delivery</span>';
+        return '<div class="list-row"><div class="grow"><div class="title">' +
+          esc(o.itemName || 'Gift') + '</div>' +
+          '<div class="small muted">' + fmtDate(o.createdAt) + '</div></div>' +
+          '<b>' + money(o.price) + '</b>' + badge + '</div>';
+      }).join('') + '</div>';
+    }
+    return html;
+  }
+
   /* ---------------- wallet / refer / profile ---------------- */
+  /* ---------- v10: captcha / word / true-false / picture / typing ---------- */
+  var CHALLENGE_UI = {
+    captcha: { title: 'Captcha task', rewardKey: 'captchaReward',
+      limitKey: 'captchaDailyLimit', limitDefault: 10, rewardDefault: 0.5,
+      desc: 'Type the code shown in the picture. Letters and numbers are not case-sensitive.' },
+    word: { title: 'Word game', rewardKey: 'wordReward',
+      limitKey: 'wordDailyLimit', limitDefault: 5, rewardDefault: 1,
+      desc: 'The letters of an English word are mixed up. Use the Bangla meaning hint and write the correct word.' },
+    truefalse: { title: 'True / False', rewardKey: 'trueFalseReward',
+      limitKey: 'trueFalseDailyLimit', limitDefault: 10, rewardDefault: 0.5,
+      desc: 'Read the statement and say if it is true or false.' },
+    picture: { title: 'Picture quiz', rewardKey: 'pictureReward',
+      limitKey: 'pictureDailyLimit', limitDefault: 5, rewardDefault: 1,
+      desc: 'Look at the picture and choose the correct answer.' },
+    typing: { title: 'Typing task', rewardKey: 'typingReward',
+      limitKey: 'typingDailyLimit', limitDefault: 5, rewardDefault: 1,
+      desc: 'Type the sentence exactly as shown. Capital and small letters do not matter, and there is no speed test.' }
+  };
+  function challengeLeft(kind) {
+    var cfg = CHALLENGE_UI[kind];
+    var s = S.settings;
+    var limit = effectiveLimit(
+      s[cfg.limitKey] == null ? cfg.limitDefault : s[cfg.limitKey], kind);
+    return { limit: limit,
+      left: Math.max(0, limit - claimsToday(kind).length) };
+  }
+  function captchaSvg(session) {
+    var cells = (session.cells || []).map(function (c) {
+      return '<rect x="' + c[0] + '" y="' + c[1] +
+        '" width="0.92" height="0.92" rx="0.22"/>';
+    }).join('');
+    var noise = (session.noise || []).map(function (n) {
+      return '<circle cx="' + n[0] + '" cy="' + n[1] + '" r="0.13"/>';
+    }).join('');
+    return '<svg class="captcha-img" viewBox="0 0 ' + session.width + ' ' +
+      session.height + '" role="img" aria-label="Captcha code picture">' +
+      '<g class="captcha-noise">' + noise + '</g>' +
+      '<g class="captcha-cells">' + cells + '</g></svg>';
+  }
+  function challengeView(kind) {
+    var cfg = CHALLENGE_UI[kind];
+    var s = S.settings;
+    var reward = s[cfg.rewardKey] == null ? cfg.rewardDefault : s[cfg.rewardKey];
+    var info = challengeLeft(kind);
+    var session = challengeSessions[kind];
+    var head = '<div class="card center task-card-head">' +
+      '<img class="task-logo-badge" src="logo-192.png" alt="">' +
+      '<h2>' + cfg.title + '</h2>' +
+      '<p class="muted">' + cfg.desc + ' Correct answer pays <b>' +
+      money(reward) + '</b>. A wrong answer also uses up one chance. ' +
+      'You have <b>' + info.left + ' left</b> today.</p>';
+    if (session && session.result) {
+      var r = session.result;
+      return head + '<div class="' + (r.correct ? 'success-box' : 'error-box') + '">' +
+        (r.correct
+          ? 'Correct! ' + money(r.reward) + ' has been added to your balance.'
+          : 'Wrong answer. The correct answer was: <b>' +
+            esc(r.correctAnswer || '') + '</b>') + '</div>' +
+        (info.left > 0
+          ? '<button class="btn" data-action="challenge-start" data-kind="' +
+            kind + '">Next round</button>'
+          : '<p class="badge gold">Today\'s ' + cfg.title.toLowerCase() +
+            ' rounds are finished — come back tomorrow</p>') + '</div>';
+    }
+    if (session && session.challengeId) {
+      var body = '';
+      if (kind === 'captcha') {
+        body = captchaSvg(session) +
+          '<form data-form="challenge-answer" class="copy-row challenge-form">' +
+          '<input type="hidden" name="kind" value="captcha">' +
+          '<input type="text" name="answer" required autocomplete="off" ' +
+          'autocapitalize="characters" spellcheck="false" maxlength="8" ' +
+          'placeholder="Type the code" aria-label="Captcha code">' +
+          '<button class="btn" type="submit">Submit</button></form>' +
+          '<p class="center"><button class="btn plain small-btn" ' +
+          'data-action="challenge-start" data-kind="captcha">' +
+          'New code</button></p>';
+      } else if (kind === 'word') {
+        body = '<div class="word-scrambled">' +
+          esc(session.scrambled || '').split('').map(function (ch) {
+            return '<span>' + esc(ch) + '</span>';
+          }).join('') + '</div>' +
+          '<p class="muted">Meaning hint: <b>' + esc(session.hint || '') +
+          '</b> (' + (session.length || '') + ' letters)</p>' +
+          '<form data-form="challenge-answer" class="copy-row challenge-form">' +
+          '<input type="hidden" name="kind" value="word">' +
+          '<input type="text" name="answer" required autocomplete="off" ' +
+          'autocapitalize="none" spellcheck="false" ' +
+          'placeholder="Write the word" aria-label="Your word">' +
+          '<button class="btn" type="submit">Submit</button></form>';
+      } else if (kind === 'truefalse') {
+        body = '<div class="tf-statement">' + esc(session.statement || '') +
+          '</div><div class="tf-buttons">' +
+          '<button class="btn" data-action="challenge-answer-btn" ' +
+          'data-kind="truefalse" data-value="true">True</button>' +
+          '<button class="btn gold" data-action="challenge-answer-btn" ' +
+          'data-kind="truefalse" data-value="false">False</button></div>';
+      } else if (kind === 'picture') {
+        body = '<div class="picture-visual" aria-hidden="true">' +
+          esc(session.visual || '') + '</div>' +
+          '<p class="tf-statement">' + esc(session.question || '') + '</p>' +
+          '<div class="quiz-options picture-options">' +
+          (session.options || []).map(function (opt, i) {
+            return '<button class="quiz-option" ' +
+              'data-action="challenge-answer-btn" data-kind="picture" ' +
+              'data-value="' + i + '">' + esc(opt) + '</button>';
+          }).join('') + '</div>';
+      } else { // typing
+        body = '<div class="typing-sentence">' +
+          esc(session.sentence || '') + '</div>' +
+          '<form data-form="challenge-answer" class="challenge-form">' +
+          '<input type="hidden" name="kind" value="typing">' +
+          '<textarea name="answer" required rows="3" autocomplete="off" ' +
+          'autocapitalize="none" spellcheck="false" onpaste="return false" ' +
+          'placeholder="Type the sentence here" ' +
+          'aria-label="Type the sentence"></textarea>' +
+          '<button class="btn block mt" type="submit">Submit</button></form>';
+      }
+      return head + body + '</div>';
+    }
+    return head + (info.left > 0
+      ? '<button class="btn" data-action="challenge-start" data-kind="' +
+        kind + '">Start</button>'
+      : '<p class="badge gold">Today\'s ' + cfg.title.toLowerCase() +
+        ' rounds are finished — come back tomorrow</p>') + '</div>';
+  }
+
+  /* ---------- v10: daily puzzle ---------- */
+  function puzzleView() {
+    var p = S.puzzle;
+    var head = '<div class="card center task-card-head">' +
+      '<img class="task-logo-badge" src="logo-192.png" alt="">' +
+      '<h2>Daily puzzle</h2>';
+    if (!p) {
+      return head + '<p class="muted">Today\'s puzzle is loading. ' +
+        'Please refresh the page.</p></div>';
+    }
+    var html = head +
+      '<p class="muted">One puzzle for everyone, every day. Solve it to win <b>' +
+      money(p.reward) + '</b>. You have <b>' + p.attemptsLeft +
+      ' attempt' + (p.attemptsLeft === 1 ? '' : 's') + ' left</b> today.</p>' +
+      '<div class="puzzle-question">' + esc(p.question) + '</div>';
+    if (puzzleResult) {
+      html += '<div class="' +
+        (puzzleResult.correct ? 'success-box' : 'error-box') + '">' +
+        (puzzleResult.correct
+          ? 'Correct! ' + money(puzzleResult.reward) +
+            ' has been added to your balance.'
+          : 'That is not the answer.' +
+            (puzzleResult.correctAnswer
+              ? ' The answer was: <b>' + esc(puzzleResult.correctAnswer) + '</b>'
+              : ' Try again — ' + puzzleResult.attemptsLeft +
+                ' attempt(s) left.')) + '</div>';
+    }
+    if (p.solved) {
+      html += '<p class="badge green">Solved today — a new puzzle comes tomorrow</p>';
+    } else if (p.attemptsLeft > 0) {
+      html += '<form data-form="puzzle-answer" class="copy-row challenge-form">' +
+        '<input type="text" name="answer" required autocomplete="off" ' +
+        'placeholder="Write your answer" aria-label="Puzzle answer">' +
+        '<button class="btn" type="submit">Submit</button></form>';
+    } else {
+      html += '<p class="badge gold">No attempts left today — come back tomorrow</p>';
+    }
+    if (p.yesterday) {
+      html += '<hr class="sep"><p class="small muted" style="margin:0">' +
+        'Yesterday\'s puzzle: ' + esc(p.yesterday.question) + '<br>' +
+        'Answer: <b>' + esc(p.yesterday.answer) + '</b></p>';
+    }
+    return html + '</div>';
+  }
+
+  /* ---------- v10: poll / vote task ---------- */
+  function pollView() {
+    var s = S.settings;
+    var limit = effectiveLimit(s.pollDailyLimit == null ? 10 : s.pollDailyLimit, 'poll');
+    var left = Math.max(0, limit - claimsToday('poll').length);
+    var head = '<div class="card task-card-head" style="padding-right:44px">' +
+      '<img class="task-logo-badge" src="logo-192.png" alt="">' +
+      '<h2>Poll / Vote</h2>' +
+      '<p class="muted" style="margin:0">Vote in a poll to earn the reward. ' +
+      'One vote per poll. You can vote in <b>' + left +
+      ' more poll' + (left === 1 ? '' : 's') + '</b> today.</p></div>';
+    var polls = S.polls || [];
+    if (!polls.length) {
+      return head + '<div class="card"><div class="empty">' +
+        '<div class="big">No polls have been added yet</div>' +
+        'Polls will appear here as soon as the admin creates them. ' +
+        'Until then, earn with quizzes and spins.</div></div>';
+    }
+    return head + polls.map(function (p) {
+      var body;
+      if (p.voted || p.ended) {
+        body = '<div class="poll-results">' + p.options.map(function (opt, i) {
+          var pct = p.percents ? p.percents[i] : 0;
+          var count = p.counts ? p.counts[i] : 0;
+          return '<div class="poll-result' +
+            (p.myOption === i ? ' mine' : '') + '">' +
+            '<div class="row"><span class="grow">' + esc(opt) +
+            (p.myOption === i ? ' ✓' : '') + '</span>' +
+            '<b>' + pct + '%</b> <span class="small muted">(' + count +
+            ')</span></div>' +
+            '<div class="poll-bar"><span style="width:' + pct +
+            '%"></span></div></div>';
+        }).join('') + '</div>' +
+        '<p class="small muted" style="margin:8px 0 0">' +
+        (p.totalVotes || 0) + ' vote(s) in total' +
+        (p.ended && !p.voted ? ' • This poll has ended' : '') + '</p>';
+      } else {
+        body = '<div class="quiz-options picture-options">' +
+          p.options.map(function (opt, i) {
+            return '<button class="quiz-option" data-action="poll-vote" ' +
+              'data-id="' + p.id + '" data-option="' + i + '"' +
+              (left <= 0 ? ' disabled' : '') + '>' + esc(opt) + '</button>';
+          }).join('') + '</div>' +
+          (left <= 0
+            ? '<p class="small muted mt">Today\'s poll voting limit is ' +
+              'reached — come back tomorrow.</p>' : '');
+      }
+      return '<div class="card task-card-head" style="padding-right:44px">' +
+        '<img class="task-logo-badge" src="logo-192.png" alt="">' +
+        '<div class="title" style="font-weight:700">' + esc(p.question) +
+        '</div><div class="small muted" style="margin-bottom:10px">' +
+        'Reward <b>' + money(p.reward) + '</b>' +
+        (p.endsAt ? ' • Ends ' + fmtDate(p.endsAt) : '') + '</div>' +
+        body + '</div>';
+    }).join('');
+  }
+
+  /* ---------- v10 admin: polls + daily puzzle ---------- */
+  function adminPolls() {
+    var polls = (S.admin && S.admin.polls) || [];
+    var editing = editingPollId
+      ? polls.find(function (p) { return p.id === editingPollId; }) : null;
+    var s = S.settings;
+    var html = '<div class="card"><h3>' +
+      (editing ? 'Edit poll' : 'New poll') + '</h3>' +
+      '<p class="muted small">Users vote once per poll and get the reward. ' +
+      'Results (%) show after voting. Options cannot be changed after ' +
+      'votes have been cast. No polls are seeded — create real ones here.</p>' +
+      '<form data-form="poll-admin">' +
+      '<input type="hidden" name="id" value="' + (editing ? editing.id : '') + '">' +
+      '<label class="field">Question<input type="text" name="question" required ' +
+      'maxlength="300" value="' + esc(editing ? editing.question : '') + '"></label>' +
+      '<div class="form-grid">' +
+      [0, 1, 2, 3].map(function (i) {
+        return '<label class="field">Option ' + (i + 1) +
+          (i > 1 ? ' (optional)' : '') +
+          '<input type="text" name="opt' + i + '" maxlength="80" value="' +
+          esc(editing && editing.options[i] ? editing.options[i] : '') +
+          '"></label>';
+      }).join('') + '</div>' +
+      '<div class="form-grid">' +
+      '<label class="field">Reward (Tk)<input type="number" name="reward" ' +
+      'required min="0" step="any" value="' +
+      (editing ? editing.reward : (s.pollReward == null ? 0.5 : s.pollReward)) +
+      '"></label>' +
+      '<label class="field">Ends at (optional)<input type="datetime-local" ' +
+      'name="endsAt" value="' +
+      (editing && editing.endsAt
+        ? String(editing.endsAt).slice(0, 16) : '') + '"></label>' +
+      '<label class="field">Status<select name="active">' +
+      '<option value="1"' + (!editing || editing.active ? ' selected' : '') +
+      '>On</option><option value="0"' +
+      (editing && !editing.active ? ' selected' : '') +
+      '>Off</option></select></label></div>' +
+      '<div class="row"><button class="btn small-btn" type="submit">' +
+      (editing ? 'Save' : 'Add poll') + '</button>' +
+      (editing ? '<button class="btn plain small-btn" type="button" ' +
+        'data-action="poll-edit-cancel">Cancel</button>' : '') +
+      '</div></form></div>';
+    html += '<div class="card"><h3>All polls (' + polls.length + ')</h3>' +
+      (polls.length ? polls.map(function (p) {
+        var results = p.options.map(function (opt, i) {
+          return esc(opt) + ': ' + ((p.counts && p.counts[i]) || 0);
+        }).join(' • ');
+        return '<div class="list-row"><div class="grow">' +
+          '<div class="title">' + esc(p.question) + '</div>' +
+          '<div class="small muted">' + results + '<br>' +
+          (p.totalVotes || 0) + ' vote(s) • Reward ' + money(p.reward) +
+          (p.endsAt ? ' • Ends ' + fmtDate(p.endsAt) : '') +
+          (p.active ? '' : ' • Off') + '</div></div>' +
+          '<div class="row"><button class="btn plain small-btn" ' +
+          'data-action="poll-edit" data-id="' + p.id + '">Edit</button>' +
+          '<button class="btn danger small-btn" data-action="poll-delete" ' +
+          'data-id="' + p.id + '">Delete</button></div></div>';
+      }).join('')
+      : '<div class="empty"><div class="big">No polls yet</div>' +
+        'Add the first poll using the form above.</div>') + '</div>';
+    return html;
+  }
+  function adminPuzzle() {
+    var override = S.admin && S.admin.puzzleOverride;
+    var today = S.admin && S.admin.puzzleToday;
+    var html = '<div class="card"><h3>Daily puzzle</h3>' +
+      '<p class="muted small">Every day one riddle from the built-in bank ' +
+      'is shown to all users (same for everyone, picked by date). ' +
+      'Correct answer pays the puzzle reward from Settings, once per ' +
+      'day. You can override today\'s puzzle below.</p>';
+    if (today) {
+      html += '<p class="small">Today\'s puzzle: <b>' +
+        esc(today.question) + '</b><br>Accepted answer(s): ' +
+        esc((today.answers || []).join(', ')) +
+        (today.overridden ? ' <span class="badge gold">Admin override</span>' : '') +
+        '</p>';
+    }
+    html += '<form data-form="puzzle-admin">' +
+      '<label class="field">Override question for today' +
+      '<input type="text" name="question" required maxlength="500" value="' +
+      esc(override ? override.question : '') + '"></label>' +
+      '<label class="field">Accepted answers ' +
+      '<span class="hint">(comma separated, e.g. clock, a clock)</span>' +
+      '<input type="text" name="answers" required value="' +
+      esc(override ? (override.answers || []).join(', ') : '') + '"></label>' +
+      '<div class="row"><button class="btn small-btn" type="submit">' +
+      'Set today\'s puzzle</button>' +
+      (override ? '<button class="btn plain small-btn" type="button" ' +
+        'data-action="puzzle-clear">Remove override</button>' : '') +
+      '</div></form></div>';
+    return html;
+  }
+
   function walletView() {
     var s = S.settings, u = S.user;
     var html = '<h2 style="margin:2px 2px 12px">Wallet</h2>' +
@@ -1479,6 +2318,7 @@
             : '<span class="amount-plus">+' + money(r.amount).replace('৳ ', '৳') + '</span>') + '</div>';
       }).join('') : '<div class="empty"><div class="big">No one has joined with your code yet</div>Share your link to get your first referral bonus.</div>') +
       '</div>';
+    html += refContestCard();
     return html;
   }
 
@@ -1503,6 +2343,26 @@
       '<div class="list-row"><div class="grow"><div class="title">Referral code</div></div><b>' + esc(u.referralCode) + '</b></div>' +
       '<div class="list-row"><div class="grow"><div class="title">Telegram join</div></div>' +
         (u.telegramJoined ? '<span class="badge green">Joined</span>' : '<span class="badge red">Not joined</span>') + '</div>' +
+      (pushPublicKey()
+        ? '<div class="list-row"><div class="grow"><div class="title">Push notifications</div>' +
+          '<div class="small muted">' + (S.pushSubscribed
+            ? 'Admin updates reach this phone'
+            : 'Get payment and new-task updates on your phone') + '</div></div>' +
+          (S.pushSubscribed
+            ? '<button class="btn plain small-btn" data-action="push-disable">Turn off</button>'
+            : '<button class="btn gold small-btn" data-action="push-enable">' + ICONS.bell + ' Enable</button>') +
+          '</div>'
+        : '') +
+      '<div class="list-row"><div class="grow"><div class="title">Date of birth</div>' +
+        '<div class="small muted">' + (S.birthday && S.birthday.dateOfBirth
+          ? 'Set — birthday bonus ' + money(S.birthday.bonus) + ' every year'
+          : 'Set it once and get a ' + money(S.settings.birthdayBonus == null ? 10 : S.settings.birthdayBonus) + ' bonus on your birthday') +
+        '</div></div>' +
+        (S.birthday && S.birthday.dateOfBirth
+          ? '<span class="badge green">' + esc(S.birthday.dateOfBirth) + '</span>'
+          : '<form data-form="dob" class="copy-row"><input type="date" name="dob" required>' +
+            '<button class="btn gold small-btn" type="submit">Save</button></form>') +
+        '</div>' +
       '<div class="list-row"><div class="grow"><div class="title">Dark mode</div>' +
         '<div class="small muted">A dark theme that is easy on the eyes</div></div>' +
         '<button class="btn plain small-btn" data-action="theme-toggle">' +
@@ -1569,6 +2429,9 @@
     var tabs = [['dashboard', 'Dashboard'], ['withdraws', 'Withdraws'], ['users', 'Users'],
       ['quiz', 'Quiz'], ['ad', 'Ad Tasks'], ['youtube', 'YouTube Tasks'],
       ['social', 'Social Tasks'], ['video', 'Video Tasks'], ['proof', 'Proof Tasks'],
+      ['visit', 'Website Visit'], ['article', 'Articles'], ['gift', 'Gift Shop'],
+      ['search', 'Search Tasks'], ['polls', 'Polls'], ['puzzle', 'Daily Puzzle'],
+      ['refcontest', 'Referral Contest'],
       ['promo', 'Promo Codes'], ['contest', 'Quiz Contest'],
       ['luckydraw', 'Lucky Draw'], ['tickets', 'Support Tickets'],
       ['plans', 'Plan Orders'],
@@ -1587,6 +2450,7 @@
       if (t[0] === 'proof' && S.admin.stats.pendingProofs) badge = ' (' + S.admin.stats.pendingProofs + ')';
       if (t[0] === 'tickets' && S.admin.stats.openTickets) badge = ' (' + S.admin.stats.openTickets + ')';
       if (t[0] === 'plans' && S.admin.stats.pendingPlanOrders) badge = ' (' + S.admin.stats.pendingPlanOrders + ')';
+      if (t[0] === 'gift' && S.admin.stats.pendingGiftOrders) badge = ' (' + S.admin.stats.pendingGiftOrders + ')';
       return '<button class="chip' + (adminTab === t[0] ? ' active' : '') + '" data-action="admin-tab" data-tab="' + t[0] + '">' + t[1] + badge + '</button>';
     }).join('') + '</div>';
     if (adminTab === 'dashboard') html += adminDashboard();
@@ -1598,6 +2462,13 @@
     else if (adminTab === 'social') html += adminExtraTasks('social');
     else if (adminTab === 'video') html += adminExtraTasks('video');
     else if (adminTab === 'proof') html += adminProof();
+    else if (adminTab === 'visit') html += adminExtraTasks('visit');
+    else if (adminTab === 'article') html += adminArticles();
+    else if (adminTab === 'gift') html += adminGifts();
+    else if (adminTab === 'search') html += adminExtraTasks('search');
+    else if (adminTab === 'polls') html += adminPolls();
+    else if (adminTab === 'puzzle') html += adminPuzzle();
+    else if (adminTab === 'refcontest') html += adminRefContest();
     else if (adminTab === 'promo') html += adminPromo();
     else if (adminTab === 'contest') html += adminContest();
     else if (adminTab === 'luckydraw') html += adminLuckyDraw();
@@ -1628,6 +2499,7 @@
       statCard((st.openTickets || 0), 'Open support tickets') +
       statCard((st.drawTicketsThisWeek || 0), 'Lucky draw tickets this week') +
       statCard((st.pendingPlanOrders || 0), 'Pending plan orders') +
+      statCard((st.pendingGiftOrders || 0), 'Pending gift orders') +
       statCard((st.activePlans || 0), 'Active plans') +
       statCard(SUPABASE_MODE ? 'Supabase' : 'Local', 'Database mode') +
       '</div>';
@@ -1725,7 +2597,9 @@
           '<td><div class="row">' +
           '<button class="btn plain small-btn" data-action="adjust-open" data-id="' + u.id + '">Balance</button>' +
           '<button class="btn ' + (u.banned ? 'plain' : 'danger') + ' small-btn" data-action="ban-toggle" data-id="' + u.id + '" data-banned="' + (u.banned ? '1' : '0') + '">' +
-          (u.banned ? 'Unban' : 'Ban') + '</button></div></td></tr>';
+          (u.banned ? 'Unban' : 'Ban') + '</button>' +
+          (u.dateOfBirth ? '<button class="btn plain small-btn" data-action="dob-reset" data-id="' + u.id + '">Reset DOB</button>' : '') +
+          '</div></td></tr>';
       }).join('') + '</tbody></table></div>' +
       (users.length ? '' : '<div class="empty">No users found.</div>') + '</div>';
     return html;
@@ -1814,19 +2688,29 @@
   }
   function adminExtraTasks(kind) {
     var isSocial = kind === 'social';
-    var tasks = isSocial ? (S.admin.socialTasks || []) : (S.admin.videoTasks || []);
+    var isVisit = kind === 'visit';
+    var isSearch = kind === 'search';
+    var tasks = isSocial ? (S.admin.socialTasks || [])
+      : isVisit ? (S.admin.visitTasks || [])
+      : isSearch ? (S.admin.searchTasks || []) : (S.admin.videoTasks || []);
     var editing = editingTask && editingTask.kind === kind
       ? tasks.find(function (t) { return t.id === editingTask.id; }) : null;
-    var html = '<div class="card"><h3>' + (editing ? 'Edit task' : (isSocial ? 'New social task' : 'New video task')) + '</h3>' +
+    var html = '<div class="card"><h3>' + (editing ? 'Edit task' : (isSocial ? 'New social task' : isVisit ? 'New website visit task' : isSearch ? 'New search task' : 'New video task')) + '</h3>' +
       '<p class="muted small">' + (isSocial
-        ? 'Facebook page follow, Telegram group join, website visit — enter any link.'
-        : 'Enter the video link. The user will watch for the set time and claim the reward.') + '</p>' +
+        ? 'Facebook page follow, Telegram group join — enter any link.'
+        : isVisit
+          ? 'Enter your real website link. The user will visit for the set time and claim the reward. Plan users get a higher daily limit.'
+          : isSearch
+            ? 'Enter a keyword and your target website link. The user opens a Google search for the keyword, waits for the set time and claims. Note: the app cannot verify the actual search — only the wait time and daily limit are enforced. Plan users get a higher daily limit.'
+            : 'Enter the video link. The user will watch for the set time and claim the reward.') + '</p>' +
       '<form data-form="extra-task"><input type="hidden" name="kind" value="' + kind + '">' +
       '<input type="hidden" name="id" value="' + (editing ? editing.id : '') + '">' +
       (isSocial ? '<label class="field">Platform<input type="text" name="platform" value="' +
         esc(editing ? editing.platform : '') + '" placeholder="e.g. Facebook / Telegram / Website"></label>' : '') +
+      (isSearch ? '<label class="field">Search keyword<input type="text" name="platform" required maxlength="50" value="' +
+        esc(editing ? editing.platform : '') + '" placeholder="e.g. best earning app bangladesh"></label>' : '') +
       '<label class="field">Title<input type="text" name="title" required value="' + esc(editing ? editing.title : '') + '"></label>' +
-      '<label class="field">Link<input type="url" name="url" required value="' + esc(editing ? editing.url : '') + '" placeholder="https://..."></label>' +
+      '<label class="field">' + (isSearch ? 'Target website link' : 'Link') + '<input type="url" name="url" required value="' + esc(editing ? editing.url : '') + '" placeholder="https://..."></label>' +
       '<div class="form-grid">' +
       '<label class="field">Wait time (seconds)<input type="number" name="seconds" required min="3" max="600" value="' + (editing ? editing.seconds : 20) + '"></label>' +
       '<label class="field">Reward (Tk)<input type="number" name="reward" required min="0.5" step="any" value="' + (editing ? editing.reward : 2) + '"></label>' +
@@ -1852,6 +2736,153 @@
       }).join('') : '<div class="empty"><div class="big">No tasks yet</div>Add the first task using the form above.</div>') + '</div>';
     return html;
   }
+
+  function adminArticles() {
+    var arts = S.admin.articles || [];
+    var editing = editingArticleId
+      ? arts.find(function (a) { return a.id === editingArticleId; }) : null;
+    var html = '<div class="card"><h3>' + (editing ? 'Edit article' : 'New article') + '</h3>' +
+      '<p class="muted small">The user reads the article in the app for the set time, ' +
+      'then answers the question. Correct answer = reward; the answer is never sent ' +
+      'to the user device before answering.</p>' +
+      '<form data-form="article-admin"><input type="hidden" name="id" value="' +
+      (editing ? editing.id : '') + '">' +
+      '<label class="field">Title<input type="text" name="title" required value="' +
+      esc(editing ? editing.title : '') + '"></label>' +
+      '<label class="field">Article text<textarea name="body" required rows="6" maxlength="20000">' +
+      esc(editing ? editing.body : '') + '</textarea></label>' +
+      '<label class="field">Question<input type="text" name="question" required value="' +
+      esc(editing ? editing.question : '') + '"></label>' +
+      '<div class="form-grid">' + [0, 1, 2, 3].map(function (i) {
+        return '<label class="field">Option ' + (i + 1) +
+          '<input type="text" name="opt' + i + '" required value="' +
+          esc(editing && editing.options ? editing.options[i] : '') + '"></label>';
+      }).join('') + '</div>' +
+      '<div class="form-grid">' +
+      '<label class="field">Correct answer<select name="answer">' +
+      [0, 1, 2, 3].map(function (i) {
+        return '<option value="' + i + '"' +
+          (editing && editing.answer === i ? ' selected' : '') +
+          '>Option ' + (i + 1) + '</option>';
+      }).join('') + '</select></label>' +
+      '<label class="field">Reading time (seconds)<input type="number" name="seconds" required min="3" max="600" value="' +
+      (editing ? editing.seconds : 30) + '"></label>' +
+      '<label class="field">Reward (Tk)<input type="number" name="reward" required min="0.5" step="any" value="' +
+      (editing ? editing.reward : 2) + '"></label>' +
+      '<label class="field">How often<select name="repeatMode">' +
+      '<option value="daily"' + (!editing || editing.repeatMode !== 'once' ? ' selected' : '') + '>Daily</option>' +
+      '<option value="once"' + (editing && editing.repeatMode === 'once' ? ' selected' : '') + '>Once only</option></select></label>' +
+      '<label class="field">Max times per day<input type="number" name="dailyLimit" required min="1" max="50" value="' +
+      (editing ? editing.dailyLimit : 1) + '"></label>' +
+      '<label class="field">Status<select name="active"><option value="1"' +
+      (!editing || editing.active ? ' selected' : '') + '>On</option>' +
+      '<option value="0"' + (editing && !editing.active ? ' selected' : '') + '>Off</option></select></label></div>' +
+      '<div class="row"><button class="btn small-btn" type="submit">' +
+      (editing ? 'Save' : 'Add article') + '</button>' +
+      (editing ? '<button class="btn plain small-btn" type="button" data-action="article-edit-cancel">Cancel</button>' : '') +
+      '</div></form></div>';
+    html += '<div class="card"><h3>All articles (' + arts.length + ')</h3>' +
+      (arts.length ? arts.map(function (a) {
+        return '<div class="list-row"><div class="grow"><div class="title">' +
+          esc(a.title) + '</div><div class="small muted">' + a.seconds +
+          ' seconds • ' + money(a.reward) +
+          (a.repeatMode === 'once' ? ' • Once only' : ' • ' + (a.dailyLimit || 1) + ' per day') +
+          (a.active ? '' : ' • Off') + '</div></div>' +
+          '<div class="row"><button class="btn plain small-btn" data-action="article-edit" data-id="' + a.id + '">Edit</button>' +
+          '<button class="btn danger small-btn" data-action="article-delete" data-id="' + a.id + '">Delete</button></div></div>';
+      }).join('') : '<div class="empty"><div class="big">No articles yet</div>Add the first article using the form above.</div>') + '</div>';
+    return html;
+  }
+  function adminRefContest() {
+    var c = S.admin.refContest || {};
+    var cur = c.current || {};
+    var prev = c.previousStandings || { standings: [] };
+    function rows(list) {
+      return list && list.length ? list.map(function (r) {
+        return '<div class="list-row"><span class="rank">' + r.rank + '</span>' +
+          '<div class="grow"><div class="title">' + esc(r.name) + '</div></div>' +
+          '<b>' + r.count + ' referrals</b></div>';
+      }).join('') : '<p class="muted">No paid referrals.</p>';
+    }
+    var html = '<div class="card"><h3>Weekly referral contest</h3>' +
+      '<p class="muted small">Mon–Sun (Dhaka time), ranked by paid referrals. ' +
+      'Prizes: 1st ' + money(S.settings.refContestPrize1 == null ? 300 : S.settings.refContestPrize1) +
+      ', 2nd ' + money(S.settings.refContestPrize2 == null ? 150 : S.settings.refContestPrize2) +
+      ', 3rd ' + money(S.settings.refContestPrize3 == null ? 75 : S.settings.refContestPrize3) +
+      ' (can be changed in Settings).</p>' +
+      '<h4>Current week (from ' + esc(cur.weekStart || '') + ')</h4>' + rows(cur.standings) +
+      '<hr class="sep"><h4>Last week (from ' + esc(cur.previousWeekStart || '') + ')</h4>' +
+      rows(prev.standings) +
+      (cur.previousAwarded
+        ? '<p><span class="badge green">Last week prizes have been awarded</span></p>'
+        : '<p><button class="btn gold" data-action="refcontest-award">Award last week prizes</button></p>' +
+          '<p class="small muted">Tapping the button sends the prizes to the top 3 balances and they will get a notification. ' +
+          'Prizes cannot be awarded twice for the same week.</p>') +
+      '</div>';
+    if (c.awards && c.awards.length) {
+      html += '<div class="card"><h3>Awarded prizes</h3>' + c.awards.map(function (a) {
+        return '<div class="list-row"><div class="grow"><div class="title">' +
+          esc(a.userName || '') + ' — ' + a.rank + '</div>' +
+          '<div class="small muted">Week ' + esc(a.weekStart) + ' • ' + a.count +
+          ' referrals • ' + fmtDate(a.createdAt) + '</div></div>' +
+          '<b>' + money(a.amount) + '</b></div>';
+      }).join('') + '</div>';
+    }
+    return html;
+  }
+  function adminGifts() {
+    var items = S.admin.giftItems || [];
+    var orders = S.admin.giftOrders || [];
+    var editing = editingGiftId
+      ? items.find(function (x) { return x.id === editingGiftId; }) : null;
+    var html = '<div class="card"><h3>' + (editing ? 'Edit gift' : 'New gift') + '</h3>' +
+      '<p class="muted small">Users buy gifts with their balance. Deliver the gift ' +
+      '(e.g. send the recharge), then mark the order delivered. Rejecting refunds ' +
+      'the price and restores stock.</p>' +
+      '<form data-form="gift-admin"><input type="hidden" name="id" value="' +
+      (editing ? editing.id : '') + '">' +
+      '<label class="field">Gift name<input type="text" name="name" required value="' +
+      esc(editing ? editing.name : '') + '" placeholder="e.g. 20 Tk mobile recharge"></label>' +
+      '<label class="field">Description<textarea name="description" rows="2" maxlength="1000">' +
+      esc(editing ? editing.description : '') + '</textarea></label>' +
+      '<div class="form-grid">' +
+      '<label class="field">Price (Tk)<input type="number" name="price" required min="0.5" step="any" value="' +
+      (editing ? editing.price : 25) + '"></label>' +
+      '<label class="field">Stock<input type="number" name="stock" required min="0" value="' +
+      (editing ? editing.stock : 10) + '"></label>' +
+      '<label class="field">Status<select name="active"><option value="1"' +
+      (!editing || editing.active ? ' selected' : '') + '>On</option>' +
+      '<option value="0"' + (editing && !editing.active ? ' selected' : '') + '>Off</option></select></label></div>' +
+      '<div class="row"><button class="btn small-btn" type="submit">' +
+      (editing ? 'Save' : 'Add gift') + '</button>' +
+      (editing ? '<button class="btn plain small-btn" type="button" data-action="gift-edit-cancel">Cancel</button>' : '') +
+      '</div></form></div>';
+    html += '<div class="card"><h3>All gifts (' + items.length + ')</h3>' +
+      (items.length ? items.map(function (x) {
+        return '<div class="list-row"><div class="grow"><div class="title">' +
+          esc(x.name) + ' — ' + money(x.price) + '</div>' +
+          '<div class="small muted">' + esc(x.description || '') +
+          '<br>Stock: ' + (x.stock || 0) + (x.active ? '' : ' • Off') + '</div></div>' +
+          '<div class="row"><button class="btn plain small-btn" data-action="gift-edit" data-id="' + x.id + '">Edit</button>' +
+          '<button class="btn danger small-btn" data-action="gift-delete" data-id="' + x.id + '">Delete</button></div></div>';
+      }).join('') : '<div class="empty"><div class="big">No gifts yet</div>Add the first gift using the form above.</div>') + '</div>';
+    html += '<div class="card"><h3>Gift orders (' + orders.length + ')</h3>' +
+      (orders.length ? orders.map(function (o) {
+        var badge = o.status === 'fulfilled' ? '<span class="badge green">Delivered</span>'
+          : o.status === 'rejected' ? '<span class="badge red">Cancelled</span>'
+          : '<span class="badge gold">Pending</span>';
+        var actions = o.status === 'pending'
+          ? '<div class="row"><button class="btn small-btn" data-action="gift-fulfill" data-id="' + o.id + '">Mark delivered</button>' +
+            '<button class="btn danger small-btn" data-action="gift-reject" data-id="' + o.id + '">Reject &amp; refund</button></div>' : '';
+        return '<div class="list-row"><div class="grow"><div class="title">' +
+          esc(o.userName || '') + ' — ' + esc(o.itemName || 'Gift') + '</div>' +
+          '<div class="small muted">' + esc(o.userPhone || '') + ' • ' +
+          fmtDate(o.createdAt) + '</div></div>' +
+          '<b>' + money(o.price) + '</b>' + badge + actions + '</div>';
+      }).join('') : '<div class="empty"><div class="big">No gift orders yet</div></div>') + '</div>';
+    return html;
+  }
+
   function adminPromo() {
     var promos = S.admin.promoCodes || [];
     var editing = editingPromoId ? promos.find(function (p) { return p.id === editingPromoId; }) : null;
@@ -2017,8 +3048,12 @@
   }
   function adminNotifications() {
     var list = S.admin.notifications || [];
+    var pushCount = S.admin.pushSubscriberCount;
     return '<div class="card"><h3>Send a notification to all users</h3>' +
-      '<p class="muted small">This update will appear under the bell icon in every user app.</p>' +
+      '<p class="muted small">This update will appear under the bell icon in every user app' +
+      (pushCount != null
+        ? ' and as a push notification to ' + pushCount + ' subscribed device(s).'
+        : '.') + '</p>' +
       '<form data-form="broadcast">' +
       '<label class="field">Title<input type="text" name="title" required maxlength="200" ' +
       'placeholder="e.g. Payments will be sent tonight at 9"></label>' +
@@ -2142,6 +3177,27 @@
       numField('withdrawCooldownDays', 'Gap between withdraws (days) — 0 turns off', s.withdrawCooldownDays == null ? 7 : s.withdrawCooldownDays, '1') +
       numField('taskCooldownSeconds', 'Gap between tasks (seconds) — 0 turns off', s.taskCooldownSeconds == null ? 10 : s.taskCooldownSeconds, '1') +
       numField('quizWrongLimit', 'Max wrong quiz answers per day — 0 turns off', s.quizWrongLimit == null ? 3 : s.quizWrongLimit, '1') +
+      numField('refContestPrize1', 'Referral contest 1st prize (Tk)', s.refContestPrize1 == null ? 300 : s.refContestPrize1) +
+      numField('refContestPrize2', 'Referral contest 2nd prize (Tk)', s.refContestPrize2 == null ? 150 : s.refContestPrize2) +
+      numField('refContestPrize3', 'Referral contest 3rd prize (Tk)', s.refContestPrize3 == null ? 75 : s.refContestPrize3) +
+      numField('welcomeBonus', 'Welcome bonus (Tk)', s.welcomeBonus == null ? 20 : s.welcomeBonus) +
+      numField('welcomeDays', 'Welcome tasks window (days)', s.welcomeDays == null ? 7 : s.welcomeDays, '1') +
+      numField('shareReward', 'Daily share reward (Tk)', s.shareReward == null ? 1 : s.shareReward) +
+      numField('birthdayBonus', 'Birthday bonus (Tk)', s.birthdayBonus == null ? 10 : s.birthdayBonus) +
+      numField('captchaReward', 'Captcha task reward (Tk)', s.captchaReward == null ? 0.5 : s.captchaReward) +
+      numField('captchaDailyLimit', 'Captcha tasks per day', s.captchaDailyLimit == null ? 10 : s.captchaDailyLimit, '1') +
+      numField('wordReward', 'Word game reward (Tk)', s.wordReward == null ? 1 : s.wordReward) +
+      numField('wordDailyLimit', 'Word games per day', s.wordDailyLimit == null ? 5 : s.wordDailyLimit, '1') +
+      numField('trueFalseReward', 'True / False reward (Tk)', s.trueFalseReward == null ? 0.5 : s.trueFalseReward) +
+      numField('trueFalseDailyLimit', 'True / False per day', s.trueFalseDailyLimit == null ? 10 : s.trueFalseDailyLimit, '1') +
+      numField('pictureReward', 'Picture quiz reward (Tk)', s.pictureReward == null ? 1 : s.pictureReward) +
+      numField('pictureDailyLimit', 'Picture quizzes per day', s.pictureDailyLimit == null ? 5 : s.pictureDailyLimit, '1') +
+      numField('typingReward', 'Typing task reward (Tk)', s.typingReward == null ? 1 : s.typingReward) +
+      numField('typingDailyLimit', 'Typing tasks per day', s.typingDailyLimit == null ? 5 : s.typingDailyLimit, '1') +
+      numField('puzzleReward', 'Daily puzzle reward (Tk)', s.puzzleReward == null ? 5 : s.puzzleReward) +
+      numField('puzzleDailyAttempts', 'Daily puzzle attempts', s.puzzleDailyAttempts == null ? 3 : s.puzzleDailyAttempts, '1') +
+      numField('pollReward', 'Poll reward default (Tk)', s.pollReward == null ? 0.5 : s.pollReward) +
+      numField('pollDailyLimit', 'Poll votes per day', s.pollDailyLimit == null ? 10 : s.pollDailyLimit, '1') +
       '</div>' +
       '<div class="form-grid">' +
       '<label class="field">Plan payment number <span class="hint">(your bKash/Nagad number — leave blank to keep plan purchases off)</span>' +
@@ -2158,6 +3214,16 @@
       '<label class="field">Campaign text <span class="hint">(shown in a banner on the home page)</span>' +
       '<textarea name="campaignText" rows="2" maxlength="500" placeholder="e.g. Extra bonus on every earning for Eid!">' +
       esc(s.campaignText || '') + '</textarea></label>' +
+      '<div class="form-grid">' +
+      '<label class="field">Headline ticker under the logo<select name="tickerEnabled">' +
+      '<option value="1"' + (s.tickerEnabled === false || s.tickerEnabled === 0 || s.tickerEnabled === '0' || s.tickerEnabled === 'false' ? '' : ' selected') + '>On</option>' +
+      '<option value="0"' + (s.tickerEnabled === false || s.tickerEnabled === 0 || s.tickerEnabled === '0' || s.tickerEnabled === 'false' ? ' selected' : '') + '>Off</option></select></label>' +
+      '<label class="field">Ticker speed (seconds per loop)<input type="number" name="tickerSpeed" min="8" max="120" step="1" required value="' +
+      (s.tickerSpeed == null ? 24 : s.tickerSpeed) + '"></label></div>' +
+      '<label class="field">Ticker headline text <span class="hint">(scrolls below the logo on user and login screens; leave blank to hide)</span>' +
+      '<textarea name="tickerText" rows="2" maxlength="300" placeholder="e.g. Welcome to BD INCOME — complete tasks, refer friends and earn every day!">' +
+      esc(s.tickerText == null ? 'Welcome to BD INCOME — complete tasks, refer friends and earn every day!' : s.tickerText) +
+      '</textarea></label>' +
       '<label class="field">Telegram bot username <span class="hint">(enter once the bot is live, e.g. bd_income_bot; leave blank to hide the bot button)</span>' +
       '<input type="text" name="telegramBotUsername" value="' + esc(s.telegramBotUsername || '') + '" placeholder="bd_income_bot"></label>' +
       '<label class="field">Telegram channel link (joining is mandatory)' +
@@ -2243,7 +3309,9 @@
   function startCountdownTicker() {
     clearInterval(countdownTimer);
     var hourlyEl = document.getElementById('hourlyCountdown');
-    if (!Object.keys(taskRuns).length && !hourlyEl) return;
+    var articleEl = document.getElementById('articleCountdown');
+    var shareBtn = document.getElementById('shareClaimBtn');
+    if (!Object.keys(taskRuns).length && !hourlyEl && !articleEl && !shareBtn) return;
     var tickHourly = function () {
       var el = document.getElementById('hourlyCountdown');
       if (!el) return true;
@@ -2257,6 +3325,22 @@
     if (hourlyEl) tickHourly();
     countdownTimer = setInterval(function () {
       if (!tickHourly()) { clearInterval(countdownTimer); return; }
+      var aEl = document.getElementById('articleCountdown');
+      if (aEl) {
+        var aRemain = Math.ceil((Number(aEl.getAttribute('data-ready')) - Date.now()) / 1000);
+        if (aRemain <= 0) { clearInterval(countdownTimer); render(); return; }
+        aEl.textContent = 'Please read… answers unlock in ' + aRemain + ' seconds';
+      }
+      var sBtn = document.getElementById('shareClaimBtn');
+      if (sBtn && shareRun) {
+        var sRemain = Math.ceil(10 - (Date.now() - shareRun.startedAt) / 1000);
+        if (sRemain <= 0) {
+          sBtn.disabled = false; sBtn.textContent = 'Claim reward';
+        } else {
+          sBtn.disabled = true;
+          sBtn.textContent = 'Please wait… ' + sRemain + ' seconds';
+        }
+      }
       var anyLeft = false;
       Object.keys(taskRuns).forEach(function (taskId) {
         var run = taskRuns[taskId];
@@ -2380,10 +3464,14 @@
   }
 
   function startTask(kind, taskId) {
-    var tasks = { ad: S.adTasks, youtube: S.ytTasks, social: S.socialTasks, video: S.videoTasks }[kind] || [];
+    var tasks = { ad: S.adTasks, youtube: S.ytTasks, social: S.socialTasks, video: S.videoTasks, visit: S.visitTasks || [], search: S.searchTasks || [] }[kind] || [];
     var task = tasks.find(function (t) { return t.id === taskId; });
     if (!task) return;
-    window.open(task.url, '_blank', 'noopener');
+    var openUrl = kind === 'search'
+      ? 'https://www.google.com/search?q=' +
+        encodeURIComponent(task.platform || task.title)
+      : task.url;
+    window.open(openUrl, '_blank', 'noopener');
     var begin = function (sessionId) {
       taskRuns[taskId] = { startedAt: Date.now(), seconds: task.seconds, kind: kind, sessionId: sessionId || null };
       render();
@@ -2542,6 +3630,78 @@
       saveLocalDb(); apply(res);
     }
   }
+  function startChallengeUi(kind) {
+    var apply = function (res) {
+      challengeSessions[kind] = Object.assign({}, res, { result: null });
+      render();
+    };
+    if (SUPABASE_MODE) {
+      sbRpc('bd_start_challenge', { p_kind: kind }).then(apply)
+        .catch(function (e) { toast(e.message); });
+    } else {
+      var res = C.startChallenge(db, S.user.id, kind);
+      if (!res.ok) { toast(res.error); return; }
+      saveLocalDb(); apply(res);
+    }
+  }
+  function answerChallengeUi(kind, value) {
+    var session = challengeSessions[kind];
+    if (!session || !session.challengeId) return;
+    var apply = function (res) {
+      challengeSessions[kind] = { result: res };
+      toast(res.correct ? 'Correct! ' + money(res.reward) + ' added.'
+        : 'Wrong answer.');
+      refreshAndRender();
+    };
+    if (SUPABASE_MODE) {
+      sbRpc('bd_answer_challenge', { p_kind: kind,
+        p_challenge_id: session.challengeId, p_answer: String(value) })
+        .then(apply)
+        .catch(function (e) {
+          toast(e.message); challengeSessions[kind] = null;
+          refreshAndRender();
+        });
+    } else {
+      var res = C.answerChallenge(db, S.user.id, kind,
+        session.challengeId, value);
+      if (!res.ok) {
+        toast(res.error); challengeSessions[kind] = null;
+        refreshAndRender(); return;
+      }
+      saveLocalDb(); apply(res);
+    }
+  }
+  function answerPuzzleUi(value) {
+    var apply = function (res) {
+      puzzleResult = res;
+      toast(res.correct ? 'Correct! ' + money(res.reward) + ' added.'
+        : 'That is not the answer.');
+      refreshAndRender();
+    };
+    if (SUPABASE_MODE) {
+      sbRpc('bd_answer_puzzle', { p_answer: String(value) }).then(apply)
+        .catch(function (e) { toast(e.message); refreshAndRender(); });
+    } else {
+      var res = C.answerPuzzle(db, S.user.id, value);
+      if (!res.ok) { toast(res.error); refreshAndRender(); return; }
+      saveLocalDb(); apply(res);
+    }
+  }
+  function votePollUi(pollId, optionIndex) {
+    var apply = function (res) {
+      toast('Vote counted! ' + money(res.reward) + ' added.');
+      refreshAndRender();
+    };
+    if (SUPABASE_MODE) {
+      sbRpc('bd_vote_poll', { p_poll_id: pollId, p_option: optionIndex })
+        .then(apply)
+        .catch(function (e) { toast(e.message); refreshAndRender(); });
+    } else {
+      var res = C.votePoll(db, S.user.id, pollId, optionIndex);
+      if (!res.ok) { toast(res.error); refreshAndRender(); return; }
+      saveLocalDb(); apply(res);
+    }
+  }
   function downloadCsv(kind) {
     var rows = [], name = 'bd-income-' + kind + '-' + C.dhakaDate() + '.csv';
     function cell(v) {
@@ -2637,6 +3797,21 @@
         render();
       }
     }
+    else if (action === 'challenge-start') startChallengeUi(el.getAttribute('data-kind'));
+    else if (action === 'challenge-answer-btn') answerChallengeUi(el.getAttribute('data-kind'), el.getAttribute('data-value'));
+    else if (action === 'poll-vote') votePollUi(el.getAttribute('data-id'), Number(el.getAttribute('data-option')));
+    else if (action === 'poll-edit') { editingPollId = el.getAttribute('data-id'); render(); window.scrollTo(0, 0); }
+    else if (action === 'poll-edit-cancel') { editingPollId = null; render(); }
+    else if (action === 'poll-delete') {
+      if (!confirm('Delete this poll? Its votes will also be deleted.')) return;
+      adminCall('bd_admin_delete_poll', { p_id: el.getAttribute('data-id') },
+        function () { return C.deletePoll(db, el.getAttribute('data-id')); }, 'Poll deleted.');
+    }
+    else if (action === 'puzzle-clear') {
+      if (!confirm('Remove today\'s puzzle override?')) return;
+      adminCall('bd_admin_clear_puzzle', {},
+        function () { return C.clearPuzzleOverride(db); }, 'Puzzle override removed.');
+    }
     else if (action === 'hourly-claim') {
       simpleEarn('bd_claim_hourly', function () { return C.claimHourly(db, S.user.id); },
         function (res) { return 'Hourly bonus ' + money(res.reward) + ' has been added to your balance.'; });
@@ -2729,11 +3904,149 @@
         function () { return C.processProof(db, el.getAttribute('data-id'), proofApprove, ''); },
         proofApprove ? 'Approved, reward sent.' : 'Proof rejected.');
     }
+    else if (action === 'push-enable') enablePush();
+    else if (action === 'push-disable') disablePush();
     else if (action === 'mark-read') {
       if (SUPABASE_MODE) {
         sbRpc('bd_mark_notifications_read', {}).then(function () { refreshAndRender(); })
           .catch(function (e) { toast(e.message); });
       } else { C.markNotificationsRead(db, S.user.id); saveLocalDb(); refreshAndRender(); }
+    }
+    else if (action === 'article-start') {
+      var artId = el.getAttribute('data-id');
+      var beginArticle = function (res) {
+        articleSession = { sessionId: res.sessionId, articleId: artId,
+          title: res.title, body: res.body, question: res.question,
+          options: res.options, seconds: res.seconds,
+          startedAt: Date.now(), result: null };
+        render(); window.scrollTo(0, 0);
+      };
+      if (SUPABASE_MODE) {
+        sbRpc('bd_start_article', { p_article_id: artId }).then(beginArticle)
+          .catch(function (e) { toast(e.message); });
+      } else {
+        var asr = C.startArticle(db, S.user.id, artId);
+        if (!asr.ok) { toast(asr.error); return; }
+        saveLocalDb(); beginArticle(asr);
+      }
+    }
+    else if (action === 'article-answer') {
+      if (!articleSession) return;
+      var opt = Number(el.getAttribute('data-option'));
+      var finishArticle = function (res) {
+        articleSession.result = res;
+        toast(res.correct ? 'Correct! ' + money(res.reward) + ' added to your balance.'
+                          : 'Wrong answer — no reward this time.');
+        refreshAndRender();
+      };
+      if (SUPABASE_MODE) {
+        sbRpc('bd_answer_article', { p_session_id: articleSession.sessionId,
+          p_option: opt }).then(finishArticle)
+          .catch(function (e) { toast(e.message); });
+      } else {
+        var aar = C.answerArticle(db, S.user.id, articleSession.sessionId, opt);
+        if (!aar.ok) { toast(aar.error); return; }
+        saveLocalDb(); finishArticle(aar);
+      }
+    }
+    else if (action === 'article-close') { articleSession = null; render(); }
+    else if (action === 'share-start') {
+      var shareText = 'Earn money with BD INCOME — quiz, tasks and referral bonus! Join with my link:';
+      var beginShare = function (sessionId) {
+        shareRun = { startedAt: Date.now(), sessionId: sessionId || null };
+        render();
+        toast('Share it, wait 10 seconds, then claim your reward.');
+      };
+      var startShareSession = function () {
+        if (SUPABASE_MODE) {
+          sbRpc('bd_start_share', {}).then(function (res) { beginShare(res.sessionId); })
+            .catch(function (e) { toast(e.message); });
+        } else beginShare(null);
+      };
+      if (navigator.share) {
+        navigator.share({ title: 'BD INCOME', text: shareText, url: referLink() })
+          .then(startShareSession)
+          .catch(function () { /* user cancelled the share sheet */ });
+      } else {
+        copyText(shareText + ' ' + referLink());
+        startShareSession();
+      }
+    }
+    else if (action === 'share-claim') {
+      if (!shareRun) { toast('Share first, then claim.'); return; }
+      var finishShare = function (reward) {
+        shareRun = null;
+        toast('Congratulations! ' + money(reward) + ' has been added to your balance.');
+        refreshAndRender();
+      };
+      if (SUPABASE_MODE) {
+        sbRpc('bd_claim_share', { p_session_id: shareRun.sessionId })
+          .then(function (res) { finishShare(res.reward); })
+          .catch(function (e) { toast(e.message); });
+      } else {
+        var shr = C.claimShare(db, S.user.id, shareRun.startedAt);
+        if (!shr.ok) { toast(shr.error); return; }
+        saveLocalDb(); finishShare(shr.reward);
+      }
+    }
+    else if (action === 'gift-buy') {
+      var giftId = el.getAttribute('data-id');
+      var giftItem = (S.giftItems || []).find(function (x) { return x.id === giftId; });
+      if (!confirm('Buy ' + (giftItem ? giftItem.name : 'this gift') + ' for ' +
+          money(giftItem ? giftItem.price : 0) + ' from your balance?')) return;
+      if (SUPABASE_MODE) {
+        sbRpc('bd_buy_gift', { p_item_id: giftId })
+          .then(function () { toast('Order placed! The admin will deliver your gift.'); refreshAndRender(); })
+          .catch(function (e) { toast(e.message); });
+      } else {
+        var gbr = C.buyGift(db, S.user.id, giftId);
+        if (!gbr.ok) { toast(gbr.error); return; }
+        saveLocalDb();
+        toast('Order placed! The admin will deliver your gift.');
+        refreshAndRender();
+      }
+    }
+    else if (action === 'birthday-claim') {
+      simpleEarn('bd_claim_birthday',
+        function () { return C.claimBirthday(db, S.user.id); },
+        function (res) { return 'Happy birthday! ' + money(res.reward) + ' has been added to your balance.'; });
+    }
+    else if (action === 'article-edit') { editingArticleId = el.getAttribute('data-id'); render(); window.scrollTo(0, 0); }
+    else if (action === 'article-edit-cancel') { editingArticleId = null; render(); }
+    else if (action === 'article-delete') {
+      if (!confirm('Delete this article?')) return;
+      adminCall('bd_admin_delete_article', { p_id: el.getAttribute('data-id') },
+        function () { return C.deleteArticle(db, el.getAttribute('data-id')); },
+        'Article deleted.');
+    }
+    else if (action === 'gift-edit') { editingGiftId = el.getAttribute('data-id'); render(); window.scrollTo(0, 0); }
+    else if (action === 'gift-edit-cancel') { editingGiftId = null; render(); }
+    else if (action === 'gift-delete') {
+      if (!confirm('Delete this gift?')) return;
+      adminCall('bd_admin_delete_gift', { p_id: el.getAttribute('data-id') },
+        function () { return C.deleteGiftItem(db, el.getAttribute('data-id')); },
+        'Gift deleted.');
+    }
+    else if (action === 'gift-fulfill' || action === 'gift-reject') {
+      var giftApprove = action === 'gift-fulfill';
+      if (!confirm(giftApprove ? 'Have you delivered this gift to the user?'
+                                : 'Reject this order? The price will be refunded to the user.')) return;
+      adminCall('bd_admin_process_gift',
+        { p_order_id: el.getAttribute('data-id'), p_approve: giftApprove },
+        function () { return C.processGiftOrder(db, el.getAttribute('data-id'), giftApprove); },
+        giftApprove ? 'Marked delivered.' : 'Rejected and refunded.');
+    }
+    else if (action === 'refcontest-award') {
+      if (!confirm('Prizes will be given to the top 3 referrers from last week. Are you sure?')) return;
+      adminCall('bd_admin_award_ref_contest', { p_week_start: null },
+        function () { return C.awardRefContest(db, null); },
+        'Referral contest prizes awarded.');
+    }
+    else if (action === 'dob-reset') {
+      if (!confirm('Reset this user date of birth? They will be able to set it again.')) return;
+      adminCall('bd_admin_reset_dob', { p_user_id: el.getAttribute('data-id') },
+        function () { return C.adminResetDob(db, el.getAttribute('data-id')); },
+        'Date of birth reset.');
     }
     else if (action === 'contest-award') {
       if (!confirm('Prizes will be given to the top 3 from last week. Are you sure?')) return;
@@ -2921,9 +4234,33 @@
         memoryReward: Number(get('memoryReward')),
         memoryDailyLimit: Number(get('memoryDailyLimit')),
         campaignBonusPercent: Number(get('campaignBonusPercent')),
+        refContestPrize1: Number(get('refContestPrize1')),
+        refContestPrize2: Number(get('refContestPrize2')),
+        refContestPrize3: Number(get('refContestPrize3')),
+        welcomeBonus: Number(get('welcomeBonus')),
+        welcomeDays: Number(get('welcomeDays')),
+        shareReward: Number(get('shareReward')),
+        birthdayBonus: Number(get('birthdayBonus')),
+        captchaReward: Number(get('captchaReward')),
+        captchaDailyLimit: Number(get('captchaDailyLimit')),
+        wordReward: Number(get('wordReward')),
+        wordDailyLimit: Number(get('wordDailyLimit')),
+        trueFalseReward: Number(get('trueFalseReward')),
+        trueFalseDailyLimit: Number(get('trueFalseDailyLimit')),
+        pictureReward: Number(get('pictureReward')),
+        pictureDailyLimit: Number(get('pictureDailyLimit')),
+        typingReward: Number(get('typingReward')),
+        typingDailyLimit: Number(get('typingDailyLimit')),
+        puzzleReward: Number(get('puzzleReward')),
+        puzzleDailyAttempts: Number(get('puzzleDailyAttempts')),
+        pollReward: Number(get('pollReward')),
+        pollDailyLimit: Number(get('pollDailyLimit')),
         campaignEnabled: get('campaignEnabled') === '1',
         campaignTitle: get('campaignTitle'),
         campaignText: get('campaignText'),
+        tickerEnabled: get('tickerEnabled') === '1',
+        tickerText: get('tickerText'),
+        tickerSpeed: Number(get('tickerSpeed')),
         telegramBotUsername: get('telegramBotUsername'),
         telegramUrl: get('telegramUrl'), notice: get('notice'),
         supportWhatsapp: get('supportWhatsapp'), supportTelegram: get('supportTelegram')
@@ -3111,6 +4448,93 @@
         if (!por.ok) { toast(por.error); return; }
         saveLocalDb(); selectedPlan = null;
         toast('Order submitted. The plan will start after verification.'); refreshAndRender();
+      }
+    } else if (kind === 'dob') {
+      var dobVal = get('dob');
+      if (!confirm('Save ' + dobVal + ' as your date of birth? It can only be set once.')) { done(); return; }
+      if (SUPABASE_MODE) {
+        sbRpc('bd_set_dob', { p_dob: dobVal })
+          .then(function () { done(); toast('Date of birth saved.'); refreshAndRender(); })
+          .catch(function (e) { done(); toast(e.message); });
+      } else {
+        var dobr = C.setDateOfBirth(db, S.user.id, dobVal); done();
+        if (!dobr.ok) { toast(dobr.error); return; }
+        saveLocalDb(); toast('Date of birth saved.'); refreshAndRender();
+      }
+    } else if (kind === 'article-admin') {
+      var artInput = { id: get('id') || null, title: get('title'), body: get('body'),
+        question: get('question'),
+        options: [get('opt0'), get('opt1'), get('opt2'), get('opt3')],
+        answer: Number(get('answer')), seconds: Number(get('seconds')),
+        reward: Number(get('reward')), repeatMode: get('repeatMode') || 'daily',
+        dailyLimit: Number(get('dailyLimit')) || 1, active: get('active') === '1' };
+      if (SUPABASE_MODE) {
+        sbRpc('bd_admin_upsert_article', { p_id: artInput.id, p_title: artInput.title,
+          p_body: artInput.body, p_question: artInput.question,
+          p_options: artInput.options, p_answer: artInput.answer,
+          p_seconds: artInput.seconds, p_reward: artInput.reward,
+          p_repeat_mode: artInput.repeatMode, p_daily_limit: artInput.dailyLimit,
+          p_active: artInput.active })
+          .then(function () { done(); editingArticleId = null; toast('Article saved.'); refreshAndRender(); })
+          .catch(function (e) { done(); toast(e.message); });
+      } else {
+        var atr = C.upsertArticle(db, artInput); done();
+        if (!atr.ok) { toast(atr.error); return; }
+        saveLocalDb(); editingArticleId = null; toast('Article saved.'); refreshAndRender();
+      }
+    } else if (kind === 'gift-admin') {
+      var giftInput = { id: get('id') || null, name: get('name'),
+        description: get('description'), price: Number(get('price')),
+        stock: Number(get('stock')), active: get('active') === '1' };
+      if (SUPABASE_MODE) {
+        sbRpc('bd_admin_upsert_gift', { p_id: giftInput.id, p_name: giftInput.name,
+          p_description: giftInput.description, p_price: giftInput.price,
+          p_stock: giftInput.stock, p_active: giftInput.active })
+          .then(function () { done(); editingGiftId = null; toast('Gift saved.'); refreshAndRender(); })
+          .catch(function (e) { done(); toast(e.message); });
+      } else {
+        var gfr = C.upsertGiftItem(db, giftInput); done();
+        if (!gfr.ok) { toast(gfr.error); return; }
+        saveLocalDb(); editingGiftId = null; toast('Gift saved.'); refreshAndRender();
+      }
+    } else if (kind === 'challenge-answer') {
+      done();
+      answerChallengeUi(get('kind'), get('answer'));
+    } else if (kind === 'puzzle-answer') {
+      done();
+      answerPuzzleUi(get('answer'));
+    } else if (kind === 'poll-admin') {
+      var pollInput = { id: get('id') || null, question: get('question'),
+        options: [get('opt0'), get('opt1'), get('opt2'), get('opt3')]
+          .filter(function (o) { return o; }),
+        reward: Number(get('reward')), active: get('active') === '1',
+        endsAt: get('endsAt') ? new Date(get('endsAt')).toISOString() : null };
+      if (SUPABASE_MODE) {
+        sbRpc('bd_admin_upsert_poll', { p_id: pollInput.id,
+          p_question: pollInput.question, p_options: pollInput.options,
+          p_reward: pollInput.reward, p_active: pollInput.active,
+          p_ends_at: pollInput.endsAt })
+          .then(function () { done(); editingPollId = null; toast('Poll saved.'); refreshAndRender(); })
+          .catch(function (e) { done(); toast(e.message); });
+      } else {
+        var plr = C.upsertPoll(db, pollInput); done();
+        if (!plr.ok) { toast(plr.error); return; }
+        saveLocalDb(); editingPollId = null; toast('Poll saved.'); refreshAndRender();
+      }
+    } else if (kind === 'puzzle-admin') {
+      var puzzleInput = { question: get('question'),
+        answers: get('answers').split(',')
+          .map(function (a) { return a.trim(); })
+          .filter(function (a) { return a; }) };
+      if (SUPABASE_MODE) {
+        sbRpc('bd_admin_set_puzzle', { p_question: puzzleInput.question,
+          p_answers: puzzleInput.answers })
+          .then(function () { done(); toast('Today\'s puzzle saved.'); refreshAndRender(); })
+          .catch(function (e) { done(); toast(e.message); });
+      } else {
+        var pzr = C.setPuzzleOverride(db, puzzleInput); done();
+        if (!pzr.ok) { toast(pzr.error); return; }
+        saveLocalDb(); toast('Today\'s puzzle saved.'); refreshAndRender();
       }
     } else if (kind === 'broadcast') {
       var bTitle = get('title'), bBody = get('body');

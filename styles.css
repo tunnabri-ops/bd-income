@@ -525,3 +525,103 @@ a.btn{box-sizing:border-box}
 img{max-width:100%}
 
 .quiz-question,.quiz-option{font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,Arial,"Noto Sans Bengali","Hind Siliguri",sans-serif; line-height:1.6}
+
+/* ---------- TV-style headline ticker (below logo/header) ---------- */
+.ticker-bar{
+  display:flex; align-items:stretch; min-height:36px; overflow:hidden;
+  background:linear-gradient(90deg,#003F2F 0%,#006A4E 58%,#004D38 100%);
+  color:#fff; border-top:1px solid #D9A62E;
+  box-shadow:inset 0 -1px 0 rgba(0,0,0,.18);
+}
+html[data-theme="dark"] .ticker-bar{
+  background:linear-gradient(90deg,#06231B 0%,#0B3D2E 58%,#072A20 100%);
+  border-top-color:#8A6A16;
+}
+.ticker-label{
+  flex:0 0 auto; display:flex; align-items:center; position:relative; z-index:2;
+  padding:7px 12px; background:#D99A06; color:#241A00;
+  font-size:12.5px; font-weight:800; letter-spacing:1.2px; line-height:1;
+  box-shadow:4px 0 10px rgba(0,0,0,.22);
+}
+.ticker-viewport{
+  flex:1 1 auto; min-width:0; overflow:hidden;
+  display:flex; align-items:center; outline:none;
+}
+.ticker-viewport:focus-visible{box-shadow:inset 0 0 0 2px #F0CD7E}
+.ticker-track{
+  display:flex; width:max-content; max-width:none; will-change:transform;
+  animation-name:ticker-scroll; animation-timing-function:linear;
+  animation-iteration-count:infinite;
+}
+.ticker-half{display:flex; flex:0 0 auto; align-items:center}
+.ticker-item{
+  display:inline-block; white-space:nowrap; padding:7px 52px 7px 8px;
+  font-size:14.5px; font-weight:600; line-height:1.35;
+}
+.ticker-bar:hover .ticker-track,
+.ticker-bar:focus-within .ticker-track,
+.ticker-bar:active .ticker-track{animation-play-state:paused}
+@keyframes ticker-scroll{
+  from{transform:translateX(0)}
+  to{transform:translateX(-50%)}
+}
+@media(max-width:430px){
+  .ticker-bar{min-height:34px}
+  .ticker-label{padding:7px 9px; font-size:11.5px; letter-spacing:1px}
+  .ticker-item{font-size:13.5px; padding-right:38px}
+}
+@media(prefers-reduced-motion:reduce){
+  .ticker-viewport{overflow-x:auto; scrollbar-width:none}
+  .ticker-viewport::-webkit-scrollbar{display:none}
+  .ticker-track{animation:none; transform:none}
+  .ticker-half[aria-hidden="true"]{display:none}
+}
+
+/* ---------- v10 challenge tasks ---------- */
+.challenge-form{max-width:380px; margin:14px auto 0}
+.challenge-form input{min-width:0; flex:1}
+.challenge-form textarea{width:100%; box-sizing:border-box}
+.captcha-img{
+  display:block; width:min(320px,100%); height:auto; margin:16px auto 6px;
+  background:var(--surface-2); border:1px solid var(--input-border);
+  border-radius:12px; padding:10px; box-sizing:border-box;
+}
+.captcha-cells{fill:var(--green-ink)}
+.captcha-noise{fill:var(--muted); opacity:.55}
+.word-scrambled{display:flex; gap:6px; justify-content:center; flex-wrap:wrap; margin:16px 0 6px}
+.word-scrambled span{
+  min-width:38px; padding:10px 4px; box-sizing:border-box;
+  background:var(--green-soft); color:var(--green-ink);
+  border:1px solid var(--green-border); border-radius:10px;
+  font-size:22px; font-weight:800; text-align:center;
+}
+.tf-statement{font-size:18px; font-weight:650; line-height:1.45; margin:16px 0}
+.tf-buttons{display:flex; gap:10px; justify-content:center; flex-wrap:wrap}
+.tf-buttons .btn{min-width:130px}
+.picture-visual{font-size:84px; line-height:1.15; margin:10px 0 2px}
+.picture-options{max-width:420px; margin:12px auto 0; text-align:left}
+.typing-sentence{
+  max-width:520px; margin:16px auto 4px; padding:14px 16px;
+  background:var(--surface-2); border:1px solid var(--input-border);
+  border-radius:12px; font-size:17px; line-height:1.55;
+  user-select:none; -webkit-user-select:none;
+}
+.puzzle-question{font-size:19px; font-weight:700; line-height:1.5; margin:14px 0}
+.poll-results{display:grid; gap:10px}
+.poll-result .row{align-items:baseline}
+.poll-result.mine .grow{font-weight:750}
+.poll-bar{
+  height:9px; margin-top:5px; border-radius:99px; overflow:hidden;
+  background:var(--surface-2); border:1px solid var(--input-border);
+}
+.poll-bar span{display:block; height:100%; background:var(--green); border-radius:99px}
+@media(max-width:430px){
+  .picture-visual{font-size:68px}
+  .word-scrambled span{min-width:32px; font-size:19px}
+  .tf-buttons .btn{min-width:118px; flex:1}
+  .challenge-form{max-width:100%}
+}
+@media(max-width:360px){
+  .word-scrambled span{min-width:28px; font-size:17px; padding:8px 2px}
+  .picture-visual{font-size:58px}
+}
