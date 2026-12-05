@@ -58,13 +58,17 @@
     support: icon('<path d="M4 13a8 8 0 0 1 16 0"/><rect x="3" y="13" width="4" height="6" rx="1.5"/><rect x="17" y="13" width="4" height="6" rx="1.5"/><path d="M19 19a3 3 0 0 1-3 2h-2"/>'),
     star: icon('<path d="m12 3.5 2.6 5.3 5.9.9-4.3 4.1 1 5.8-5.2-2.7-5.2 2.7 1-5.8L3.5 9.7l5.9-.9z"/>'),
     check: icon('<path d="m4.5 12.5 5 5 10-11"/>'),
-    copy: icon('<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>')
+    copy: icon('<rect x="9" y="9" width="11" height="11" rx="2"/><path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>'),
+    bell: icon('<path d="M6 9a6 6 0 0 1 12 0c0 5 2 6 2 6H4s2-1 2-6"/><path d="M10 20a2.2 2.2 0 0 0 4 0"/>'),
+    download: icon('<path d="M12 3v12M7 10l5 5 5-5"/><path d="M4 21h16"/>'),
+    phone: icon('<rect x="7" y="2.5" width="10" height="19" rx="2"/><path d="M11 18.5h2"/>')
   };
   var LEDGER_LABELS = {
     referral: 'রেফার বোনাস', quiz: 'কুইজ', ad: 'অ্যাড দেখা', youtube: 'ইউটিউব টাস্ক',
     spin: 'স্পিন', checkin: 'ডেইলি চেক-ইন', mission: 'ডেইলি মিশন',
     scratch: 'স্ক্র্যাচ কার্ড', promo: 'প্রোমো কোড', social: 'সোশ্যাল টাস্ক',
     video: 'ভিডিও দেখা', proof: 'প্রুফ টাস্ক', level: 'লেভেল বোনাস',
+    commission: 'রেফার কমিশন', contest: 'কুইজ প্রতিযোগিতা',
     withdraw_request: 'উইথড্র রিকোয়েস্ট',
     withdraw_refund: 'উইথড্র ফেরত', admin_adjust: 'অ্যাডমিন অ্যাডজাস্ট'
   };
@@ -109,7 +113,8 @@
       referralCode: u.referralCode, telegramJoined: !!u.telegramJoined,
       banned: !!u.banned, balance: u.balance, totalEarned: u.totalEarned,
       totalWithdrawn: u.totalWithdrawn, isAdmin: !!u.isAdmin, createdAt: u.createdAt,
-      level: u.level || 1, checkinStreak: u.checkinStreak || 0
+      level: u.level || 1, checkinStreak: u.checkinStreak || 0,
+      telegramVerifyCode: u.telegramVerifyCode || ''
     };
   }
 
@@ -130,7 +135,22 @@
       proofSubmissions: me ? db.proofSubmissions.filter(function (s) { return s.userId === me.id; }).slice().reverse() : [],
       ledger: me ? db.ledger.filter(function (l) { return l.userId === me.id; }).slice().reverse() : [],
       withdraws: me ? db.withdraws.filter(function (w) { return w.userId === me.id; }).slice().reverse() : [],
-      referrals: me ? db.referrals.filter(function (r) { return r.referrerId === me.id; }).slice().reverse() : [],
+      referrals: me ? db.referrals.filter(function (r) { return r.referrerId === me.id; })
+        .slice().reverse().map(function (r) {
+          var refUser = C.findUser(db, r.referredId);
+          return Object.assign({}, r, {
+            referredName: r.referredName || (refUser ? refUser.name : 'নতুন ইউজার'),
+            commissionEarned: C.round2(db.ledger.filter(function (l) {
+              return l.userId === me.id && l.type === 'commission' && l.referredId === r.referredId;
+            }).reduce(function (sum, l) { return sum + l.amount; }, 0))
+          });
+        }) : [],
+      commissionTotal: me ? C.round2(db.ledger.filter(function (l) {
+        return l.userId === me.id && l.type === 'commission';
+      }).reduce(function (sum, l) { return sum + l.amount; }, 0)) : 0,
+      notifications: me ? C.notificationsFor(db, me.id).list : [],
+      unreadNotifications: me ? C.notificationsFor(db, me.id).unread : 0,
+      contest: me ? C.contestInfo(db, me.id) : null,
       claims: me ? db.claims.filter(function (c) { return c.userId === me.id; }) : [],
       checkin: me ? C.checkinState(db, me.id) : null,
       mission: me ? C.missionState(db, me.id) : null,
@@ -158,6 +178,19 @@
           return Object.assign({}, s, { userName: u ? u.name : '', userPhone: u ? u.phone : '', taskTitle: t ? t.title : '', reward: t ? t.reward : 0 });
         }),
         report7: C.report7(db),
+        notifications: db.notifications.slice().reverse().slice(0, 50).map(function (n) {
+          var u = n.userId ? C.findUser(db, n.userId) : null;
+          return Object.assign({}, n, { userName: u ? u.name : 'সব ইউজার' });
+        }),
+        contest: {
+          current: C.contestInfo(db, null),
+          previousStandings: C.contestStandings(db,
+            C.contestInfo(db, null).previousWeekStart, null),
+          awards: db.contestAwards.slice().reverse().slice(0, 20).map(function (a) {
+            var u = C.findUser(db, a.userId);
+            return Object.assign({}, a, { userName: u ? u.name : '' });
+          })
+        },
         stats: C.stats(db)
       };
     }
@@ -195,6 +228,7 @@
     return { user: null, settings: C.defaultSettings(), quizQuestions: [], adTasks: [], ytTasks: [],
       socialTasks: [], videoTasks: [], proofTasks: [], proofSubmissions: [],
       ledger: [], withdraws: [], referrals: [], claims: [],
+      commissionTotal: 0, notifications: [], unreadNotifications: 0, contest: null,
       checkin: null, mission: null, leaderboard: null, admin: null };
   }
   function normalizeState(state) {
@@ -254,7 +288,41 @@
     return (S.claims || []).filter(function (c) { return c.kind === kind && c.dateDhaka === today; });
   }
   function referLink() {
-    return location.origin + location.pathname + '?ref=' + encodeURIComponent(S.user.referralCode);
+    var code = encodeURIComponent(S.user.referralCode);
+    var fallback = String(CFG.siteUrl || 'https://boxnogor.xyz').replace(/\/+$/, '');
+    // On the real website share that origin with a clean root link.
+    // Inside the APK the page is file:///android_asset/... and on
+    // localhost the address is useless to friends, so share the
+    // public site address from config.js instead.
+    var host = String(location.hostname || '');
+    var isLocal = !host || host === 'localhost' || host === '127.0.0.1' ||
+      /^(192\.168\.|10\.|172\.(1[6-9]|2[0-9]|3[01])\.)/.test(host);
+    if (location.protocol === 'https:' && !isLocal && location.origin && location.origin !== 'null') {
+      return location.origin + '/?ref=' + code;
+    }
+    return fallback + '/?ref=' + code;
+  }
+  function telegramLink() {
+    // Admin support link wins; otherwise the main channel link, so the
+    // Telegram button is always visible beyond the join gate.
+    return String(S.settings.supportTelegram || '').trim() ||
+      String(S.settings.telegramUrl || '').trim();
+  }
+  function isInApk() { return location.protocol === 'file:'; }
+  function apkDownloadCard() {
+    if (isInApk()) {
+      var site = String(CFG.siteUrl || 'https://boxnogor.xyz').replace(/\/+$/, '');
+      return '<div class="card apk-card"><div class="row"><span class="ic gold-bg">' + ICONS.phone + '</span>' +
+        '<div class="grow"><h3 style="margin:0">BD INCOME অ্যাপ</h3>' +
+        '<div class="small muted">আপনি অ্যাপ থেকেই ব্যবহার করছেন। বন্ধুদের সাইটের লিংক পাঠান: ' + esc(site) + '</div></div>' +
+        '<button class="btn plain small-btn" data-action="copy" data-text="' + esc(site) + '">' +
+        ICONS.copy + ' লিংক কপি</button></div></div>';
+    }
+    return '<div class="card apk-card"><div class="row"><span class="ic gold-bg">' + ICONS.phone + '</span>' +
+      '<div class="grow"><h3 style="margin:0">BD INCOME Android অ্যাপ</h3>' +
+      '<div class="small muted">ভার্সন 1.0.0 • প্রায় 2.2 MB • Android ফোনের জন্য</div></div>' +
+      '<a class="btn gold" href="BD-INCOME.apk" download>' + ICONS.download + ' APK ডাউনলোড</a>' +
+      '</div></div>';
   }
   function modePill() {
     return SUPABASE_MODE
@@ -269,7 +337,13 @@
           '<img src="logo-192.png" alt="BD INCOME লোগো">' +
           '<span><span class="brand-name">BD <b>INCOME</b></span><br>' +
           '<span class="brand-sub">' + (isAdmin ? 'অ্যাডমিন প্যানেল' : 'কুইজ • টাস্ক • রেফার') + '</span></span>' +
-        '</a><div class="topbar-spacer"></div>' + modePill() +
+        '</a><div class="topbar-spacer"></div>' +
+        (S && S.user && !isAdmin
+          ? '<button class="bell-btn" data-action="go" data-view="notifications" aria-label="নোটিফিকেশন">' +
+            ICONS.bell +
+            (S.unreadNotifications > 0
+              ? '<span class="bell-badge">' + (S.unreadNotifications > 99 ? '99+' : S.unreadNotifications) + '</span>' : '') +
+            '</button>' : '') + modePill() +
         (S && S.user && !isAdmin
           ? '<span class="balance-pill">' + ICONS.wallet + money(S.user.balance) + '</span>' : '') +
       '</div>';
@@ -319,7 +393,8 @@
           '<input type="text" name="referralCode" value="' + esc(ref) + '" placeholder="যেমন: RAHI7K2" style="text-transform:uppercase"></label>' +
         '<button class="btn block" type="submit">অ্যাকাউন্ট খুলুন</button></form>';
     }
-    html += '</div><p class="small muted center">রেজিস্ট্রেশনের পর টেলিগ্রাম চ্যানেলে জয়েন করা বাধ্যতামূলক।</p></div>';
+    html += '</div><p class="small muted center">রেজিস্ট্রেশনের পর টেলিগ্রাম চ্যানেলে জয়েন করা বাধ্যতামূলক।</p>' +
+      apkDownloadCard() + '</div>';
     return html;
   }
 
@@ -331,6 +406,12 @@
       'সব আপডেট, নতুন টাস্ক আর পেমেন্টের খবর ওখানেই দেওয়া হয়।</p>' +
       '<p><a class="btn gold block" href="' + esc(S.settings.telegramUrl) + '" target="_blank" rel="noopener">' +
         ICONS.telegram + ' টেলিগ্রাম চ্যানেলে জয়েন করুন</a></p>' +
+      (S.settings.telegramBotUsername && S.user.telegramVerifyCode
+        ? '<p><a class="btn block" href="https://t.me/' + esc(S.settings.telegramBotUsername) +
+          '?start=' + esc(S.user.telegramVerifyCode) + '" target="_blank" rel="noopener">' +
+          ICONS.telegram + ' বট দিয়ে যাচাই করুন</a></p>' +
+          '<p class="small muted">চ্যানেলে জয়েন করার পর বটের লিংকে চাপ দিলে যাচাই নিজে থেকেই হয়ে যাবে।</p>'
+        : '') +
       '<button class="btn block" data-action="telegram-confirm">' + ICONS.check + ' জয়েন করেছি, আয় শুরু করুন</button>' +
       '<p class="small muted mt">চ্যানেলে জয়েন করে তারপর উপরের বাটনে চাপ দিন।</p>' +
       '<p><button class="btn plain small-btn" data-action="logout">লগআউট</button></p>' +
@@ -378,6 +459,34 @@
       missionRow('স্পিন করুন', m.spinDone, m.spinTarget) +
       '</div>';
   }
+  function contestCard() {
+    var c = S.contest;
+    if (!c) return '';
+    var prizes = c.prizes || [100, 50, 25];
+    var rows = (c.standings || []).length ? c.standings.map(function (r) {
+      return '<div class="list-row"><span class="rank">' + r.rank + '</span>' +
+        '<div class="grow"><div class="title">' + esc(r.name) + '</div></div>' +
+        '<b>' + r.points + ' পয়েন্ট</b>' +
+        (r.rank <= 3 ? '<span class="badge gold">' + money(prizes[r.rank - 1]) + '</span>' : '') +
+        '</div>';
+    }).join('') : '<p class="muted small">এই সপ্তাহে এখনো কেউ সঠিক উত্তর দেয়নি — প্রথম হোন!</p>';
+    var prev = (c.previousWinners || []).length
+      ? '<hr class="sep"><h4>গত সপ্তাহের বিজয়ী</h4>' + c.previousWinners.map(function (w) {
+          return '<div class="list-row"><span class="rank">' + w.rank + '</span>' +
+            '<div class="grow"><div class="title">' + esc(w.name) + '</div>' +
+            '<div class="small muted">' + w.points + ' পয়েন্ট</div></div>' +
+            '<b>' + money(w.amount) + '</b></div>';
+        }).join('')
+      : '';
+    return '<div class="card"><div class="row"><span class="ic gold-bg">' + ICONS.trophy + '</span>' +
+      '<div class="grow"><h3 style="margin:0">সাপ্তাহিক কুইজ প্রতিযোগিতা</h3>' +
+      '<div class="small muted">সোম–রবি (ঢাকা সময়) • সঠিক উত্তর = ১ পয়েন্ট • ' +
+      '১ম ' + money(prizes[0]) + ', ২য় ' + money(prizes[1]) + ', ৩য় ' + money(prizes[2]) + '</div></div></div>' +
+      '<p class="small" style="margin:10px 0 4px">আপনার পয়েন্ট: <b>' + (c.myPoints || 0) + '</b>' +
+      (c.myRank ? ' • অবস্থান: <b>' + c.myRank + ' নম্বর</b>' : '') + '</p>' + rows + prev +
+      '<p class="small muted mt">সমান পয়েন্ট হলে যিনি আগে ওই পয়েন্টে পৌঁছেছেন তিনি এগিয়ে থাকবেন। ' +
+      'সপ্তাহ শেষে অ্যাডমিন পুরস্কার দিলে টাকা ব্যালেন্সে যোগ হবে।</p></div>';
+  }
   function leaderboardCard() {
     var lb = S.leaderboard;
     if (!lb) return '';
@@ -409,15 +518,16 @@
   function supportCard() {
     var s = S.settings;
     var wa = String(s.supportWhatsapp || '').trim();
-    var tg = String(s.supportTelegram || '').trim();
+    var tg = telegramLink();
     if (!wa && !tg) return '';
     var waHref = /^https?:\/\//.test(wa) ? wa : 'https://wa.me/' + wa.replace(/[^0-9]/g, '');
-    return '<div class="card"><div class="row"><span class="ic">' + ICONS.support + '</span>' +
-      '<div class="grow"><h3 style="margin:0">সাপোর্ট</h3>' +
-      '<div class="small muted">সমস্যা হলে আমাদের জানান</div></div>' +
-      '<div class="row">' +
+    return '<div class="card"><div class="row"><span class="ic">' + ICONS.telegram + '</span>' +
+      '<div class="grow"><h3 style="margin:0">টেলিগ্রাম চ্যানেল ও সাপোর্ট</h3>' +
+      '<div class="small muted">নতুন টাস্ক, আপডেট আর পেমেন্টের খবর পেতে চ্যানেলে থাকুন। সমস্যা হলে আমাদের জানান।</div></div>' +
+      '<div class="row support-actions">' +
+      (tg ? '<a class="btn gold small-btn" href="' + esc(tg) + '" target="_blank" rel="noopener">' +
+        ICONS.telegram + ' টেলিগ্রামে জয়েন করুন</a>' : '') +
       (wa ? '<a class="btn plain small-btn" href="' + esc(waHref) + '" target="_blank" rel="noopener">WhatsApp</a>' : '') +
-      (tg ? '<a class="btn plain small-btn" href="' + esc(tg) + '" target="_blank" rel="noopener">Telegram</a>' : '') +
       '</div></div></div>';
   }
   function homeView() {
@@ -447,7 +557,7 @@
       earnTile('video', ICONS.video, false, 'ভিডিও দেখুন', 'ভিডিও দেখে আয়', S.videoTasks.length ? S.videoTasks.length + 'টি ভিডিও আছে' : 'শীঘ্রই আসছে') +
       earnTile('proof', ICONS.camera, true, 'প্রুফ টাস্ক', 'প্রুফ জমা দিয়ে আয়', S.proofTasks.length ? S.proofTasks.length + 'টি টাস্ক আছে' : 'শীঘ্রই আসছে') +
       '</div>';
-    html += leaderboardCard() + promoCard() + supportCard();
+    html += contestCard() + leaderboardCard() + promoCard() + apkDownloadCard() + supportCard();
     html += '<div class="card mt"><div class="row"><div class="grow">' +
       '<h3>বন্ধুকে রেফার করুন, ' + money(s.referralBonus) + ' পান</h3>' +
       '<p class="muted small" style="margin:0">বন্ধু আপনার কোডে অ্যাকাউন্ট খুলে টেলিগ্রামে জয়েন করে প্রথম আয়ের কাজ শেষ করলেই ' +
@@ -498,7 +608,7 @@
         (left > 0
           ? '<button class="btn" data-action="quiz-start">কুইজ শুরু করুন</button>'
           : '<p class="badge gold">আজকের কুইজ শেষ — আগামীকাল আবার আসুন</p>') +
-        '</div>';
+        '</div>' + contestCard();
     }
     if (quizSession.index >= quizSession.queue.length) {
       var qs = quizSession;
@@ -681,19 +791,26 @@
       '<div class="wallet-stats"><div><div class="n">' + money(u.totalEarned) + '</div><div class="t">মোট আয়</div></div>' +
       '<div><div class="n">' + money(u.totalWithdrawn) + '</div><div class="t">মোট উইথড্র</div></div></div></div>';
     html += '<div class="card"><h3>টাকা তুলুন (উইথড্র)</h3>' +
-      '<p class="muted small">সর্বনিম্ন উইথড্র <b>' + money(s.minWithdraw) + '</b>। রিকোয়েস্ট পাঠালে ব্যালেন্স থেকে টাকা কেটে রাখা হবে; ' +
+      '<p class="muted small">bKash/Nagad সর্বনিম্ন <b>' + money(s.minWithdraw) + '</b>, মোবাইল রিচার্জ সর্বনিম্ন <b>' +
+      money(s.rechargeMinWithdraw == null ? 20 : s.rechargeMinWithdraw) + '</b>। রিকোয়েস্ট পাঠালে ব্যালেন্স থেকে টাকা কেটে রাখা হবে; ' +
       'অ্যাডমিন যাচাই করে পেমেন্ট পাঠাবেন। বাতিল হলে টাকা ব্যালেন্সে ফেরত যাবে।</p>' +
       '<form data-form="withdraw"><div class="form-grid">' +
-      '<label class="field">মাধ্যম<select name="method"><option value="bKash">bKash</option><option value="Nagad">Nagad</option></select></label>' +
+      '<label class="field">মাধ্যম<select name="method" id="wdMethod"><option value="bKash">bKash</option>' +
+      '<option value="Nagad">Nagad</option><option value="recharge">মোবাইল রিচার্জ</option></select></label>' +
+      '<label class="field" id="wdOperatorWrap" hidden>অপারেটর<select name="operator" id="wdOperator">' +
+      C.RECHARGE_OPERATORS.map(function (op) { return '<option value="' + op + '">' + op + '</option>'; }).join('') +
+      '</select></label>' +
       '<label class="field">নম্বর<input type="tel" name="number" required maxlength="11" placeholder="01XXXXXXXXX"></label>' +
-      '<label class="field">পরিমাণ (টাকা)<input type="number" name="amount" required min="' + s.minWithdraw + '" step="1" placeholder="' + s.minWithdraw + '"></label>' +
+      '<label class="field">পরিমাণ (টাকা)<input type="number" name="amount" id="wdAmount" required min="1" step="1" placeholder="' + s.minWithdraw + '"></label>' +
       '</div><button class="btn" type="submit">উইথড্র রিকোয়েস্ট পাঠান</button></form></div>';
     if (S.withdraws.length) {
       html += '<div class="card"><h3>উইথড্র ইতিহাস</h3>' + S.withdraws.map(function (w) {
         var badge = w.status === 'paid' ? '<span class="badge green">পেমেন্ট হয়েছে</span>'
           : w.status === 'rejected' ? '<span class="badge red">বাতিল</span>'
           : '<span class="badge gold">অপেক্ষমাণ</span>';
-        return '<div class="list-row"><div class="grow"><div class="title">' + esc(w.method) + ' • ' + esc(w.number) + '</div>' +
+        return '<div class="list-row"><div class="grow"><div class="title">' +
+          esc(w.method === 'recharge' ? 'মোবাইল রিচার্জ (' + (w.operator || '') + ')' : w.method) +
+          ' • ' + esc(w.number) + '</div>' +
           '<div class="small muted">' + fmtDate(w.createdAt) + (w.note ? ' • ' + esc(w.note) : '') + '</div></div>' +
           '<div style="text-align:right"><div style="font-weight:700">' + money(w.amount) + '</div>' + badge + '</div></div>';
       }).join('') + '</div>';
@@ -719,14 +836,19 @@
       '<p><button class="btn plain small-btn" data-action="copy" data-text="' + esc(S.user.referralCode) + '">' + ICONS.copy + ' কোড কপি করুন</button></p>' +
       '<div class="copy-row"><input type="text" readonly value="' + esc(referLink()) + '" id="referLinkInput">' +
       '<button class="btn" data-action="copy" data-text="' + esc(referLink()) + '">লিংক কপি</button></div>' +
-      '<p class="small muted">লিংকটি বন্ধুদের পাঠান — লিংক থেকে অ্যাকাউন্ট খুললে কোড নিজে থেকেই বসে যাবে।</p></div>';
+      '<p class="small muted">লিংকটি বন্ধুদের পাঠান — লিংক থেকে অ্যাকাউন্ট খুললে কোড নিজে থেকেই বসে যাবে।</p>' +
+      '<hr class="sep"><p style="margin:0">এর পাশাপাশি রেফার করা বন্ধুর প্রতিটি আয়ের <b>' +
+      (s.referralCommissionPercent == null ? 5 : s.referralCommissionPercent) +
+      '% কমিশন</b> আপনি পাবেন।<br>এ পর্যন্ত মোট কমিশন পেয়েছেন <b>' +
+      money(S.commissionTotal || 0) + '</b>।</p></div>';
     html += '<div class="card"><h3>আপনার রেফার (' + S.referrals.length + ' জন • পেয়েছেন ' + money(totalRefEarn) +
       (pending.length ? ' • অপেক্ষমাণ ' + money(pendingAmount) : '') + ')</h3>' +
       (S.referrals.length ? S.referrals.map(function (r) {
         var isPending = r.status === 'pending';
         return '<div class="list-row"><div class="grow"><div class="title">' + esc(r.referredName || 'নতুন ইউজার') + '</div>' +
           '<div class="small muted">' + fmtDate(r.createdAt) +
-          (isPending ? ' • টেলিগ্রাম জয়েন ও প্রথম আয়ের অপেক্ষায়' : '') + '</div></div>' +
+          (isPending ? ' • টেলিগ্রাম জয়েন ও প্রথম আয়ের অপেক্ষায়' : '') +
+          (r.commissionEarned ? ' • কমিশন পেয়েছেন ' + money(r.commissionEarned) : '') + '</div></div>' +
           (isPending
             ? '<span class="badge gold">অপেক্ষমাণ ' + money(r.amount) + '</span>'
             : '<span class="amount-plus">+' + money(r.amount).replace('৳ ', '৳') + '</span>') + '</div>';
@@ -751,10 +873,30 @@
       '<div class="list-row"><div class="grow"><div class="title">টেলিগ্রাম জয়েন</div></div>' +
         (u.telegramJoined ? '<span class="badge green">জয়েন করেছেন</span>' : '<span class="badge red">জয়েন করেননি</span>') + '</div>' +
       '<div class="list-row"><div class="grow"><div class="title">টেলিগ্রাম চ্যানেল</div>' +
-        '<div class="small muted">আপডেট ও পেমেন্টের খবরের জন্য</div></div>' +
-        '<a class="btn plain small-btn" href="' + esc(S.settings.telegramUrl) + '" target="_blank" rel="noopener">খুলুন</a></div>' +
-      '</div>' + supportCard() +
+        '<div class="small muted">আপডেট ও পেমেন্টের খবরের জন্য চ্যানেলে জয়েন করুন</div></div>' +
+        '<a class="btn gold small-btn" href="' + esc(telegramLink()) + '" target="_blank" rel="noopener">' +
+        ICONS.telegram + ' জয়েন করুন</a></div>' +
+      '</div>' + apkDownloadCard() + supportCard() +
       '<button class="btn danger block" data-action="logout">লগআউট করুন</button>';
+  }
+
+  function notificationsView() {
+    var list = S.notifications || [];
+    return '<h2 style="margin:2px 2px 12px">নোটিফিকেশন</h2>' +
+      (S.unreadNotifications > 0
+        ? '<p><button class="btn plain small-btn" data-action="mark-read">সব পড়া হয়েছে হিসেবে চিহ্নিত করুন (' +
+          S.unreadNotifications + 'টি নতুন)</button></p>' : '') +
+      '<div class="card">' +
+      (list.length ? list.map(function (n) {
+        return '<div class="list-row' + (n.read ? '' : ' notif-unread') + '">' +
+          '<span class="ic">' + ICONS.bell + '</span>' +
+          '<div class="grow"><div class="title">' + esc(n.title) +
+          (n.read ? '' : ' <span class="badge gold">নতুন</span>') + '</div>' +
+          '<div class="small muted">' + esc(n.body) + '</div>' +
+          '<div class="small muted">' + fmtDate(n.createdAt) + '</div></div></div>';
+      }).join('')
+        : '<div class="empty"><div class="big">কোনো নোটিফিকেশন নেই</div>নতুন খবর এলে এখানে দেখা যাবে।</div>') +
+      '</div>';
   }
 
   /* ---------------- admin views ---------------- */
@@ -788,7 +930,8 @@
     var tabs = [['dashboard', 'ড্যাশবোর্ড'], ['withdraws', 'উইথড্র'], ['users', 'ইউজার'],
       ['quiz', 'কুইজ'], ['ad', 'অ্যাড টাস্ক'], ['youtube', 'ইউটিউব টাস্ক'],
       ['social', 'সোশ্যাল টাস্ক'], ['video', 'ভিডিও টাস্ক'], ['proof', 'প্রুফ টাস্ক'],
-      ['promo', 'প্রোমো কোড'], ['reports', 'রিপোর্ট'],
+      ['promo', 'প্রোমো কোড'], ['contest', 'কুইজ প্রতিযোগিতা'],
+      ['notifications', 'নোটিফিকেশন'], ['reports', 'রিপোর্ট'],
       ['settings', 'সেটিংস'], ['ledger', 'লেজার ও ব্যাকআপ']];
     var html = '<div class="admin-head"><img src="logo-192.png" alt="">' +
       '<div class="grow"><h1>অ্যাডমিন প্যানেল</h1><div class="small muted">' +
@@ -813,6 +956,8 @@
     else if (adminTab === 'video') html += adminExtraTasks('video');
     else if (adminTab === 'proof') html += adminProof();
     else if (adminTab === 'promo') html += adminPromo();
+    else if (adminTab === 'contest') html += adminContest();
+    else if (adminTab === 'notifications') html += adminNotifications();
     else if (adminTab === 'reports') html += adminReports();
     else if (adminTab === 'settings') html += adminSettings();
     else if (adminTab === 'ledger') html += adminLedger();
@@ -854,12 +999,14 @@
       ? '<div class="row"><button class="btn small-btn" data-action="wd-approve" data-id="' + w.id + '">পেমেন্ট হয়েছে</button>' +
         '<button class="btn danger small-btn" data-action="wd-reject" data-id="' + w.id + '">বাতিল (ফেরত)</button></div>' : '';
     return '<div class="list-row"><div class="grow"><div class="title">' + esc(w.userName || '') + ' — ' + money(w.amount) + '</div>' +
-      '<div class="small muted">' + esc(w.method) + ' ' + esc(w.number) + ' • ' + fmtDate(w.createdAt) +
+      '<div class="small muted">' +
+      esc(w.method === 'recharge' ? 'মোবাইল রিচার্জ (' + (w.operator || '') + ')' : w.method) +
+      ' ' + esc(w.number) + ' • ' + fmtDate(w.createdAt) +
       (w.note ? ' • ' + esc(w.note) : '') + '</div></div>' + badge + actions + '</div>';
   }
   function adminWithdraws() {
     return '<div class="card"><h3>সব উইথড্র রিকোয়েস্ট</h3>' +
-      '<p class="muted small">আগে নিজের bKash/Nagad থেকে টাকা পাঠান, তারপর “পেমেন্ট হয়েছে” চাপুন। বাতিল করলে টাকা ইউজারের ব্যালেন্সে ফেরত যাবে।</p>' +
+      '<p class="muted small">আগে নিজের bKash/Nagad থেকে টাকা পাঠান (রিচার্জ হলে অপারেটরে রিচার্জ করুন), তারপর “পেমেন্ট হয়েছে” চাপুন। বাতিল করলে টাকা ইউজারের ব্যালেন্সে ফেরত যাবে।</p>' +
       (S.admin.withdraws.length ? S.admin.withdraws.map(adminWithdrawRow).join('')
         : '<div class="empty"><div class="big">কোনো উইথড্র রিকোয়েস্ট নেই</div></div>') + '</div>';
   }
@@ -1075,6 +1222,58 @@
       }).join('') : '<div class="empty"><div class="big">কেউ এখনো প্রুফ জমা দেয়নি</div></div>') + '</div>';
     return html;
   }
+  function adminContest() {
+    var c = S.admin.contest || {};
+    var cur = c.current || {};
+    var prev = c.previousStandings || { standings: [] };
+    function rows(list) {
+      return list && list.length ? list.map(function (r) {
+        return '<div class="list-row"><span class="rank">' + r.rank + '</span>' +
+          '<div class="grow"><div class="title">' + esc(r.name) + '</div></div>' +
+          '<b>' + r.points + ' পয়েন্ট</b></div>';
+      }).join('') : '<p class="muted">কেউ সঠিক উত্তর দেয়নি।</p>';
+    }
+    var html = '<div class="card"><h3>সাপ্তাহিক কুইজ প্রতিযোগিতা</h3>' +
+      '<p class="muted small">সোম–রবি (ঢাকা সময়), সঠিক উত্তর = ১ পয়েন্ট। সমান পয়েন্টে আগে পৌঁছানো ইউজার এগিয়ে। ' +
+      'পুরস্কার: ১ম ' + money(S.settings.contestPrize1) + ', ২য় ' + money(S.settings.contestPrize2) +
+      ', ৩য় ' + money(S.settings.contestPrize3) + ' (সেটিংস থেকে বদলানো যায়)।</p>' +
+      '<h4>চলতি সপ্তাহ (' + esc(cur.weekStart || '') + ' থেকে)</h4>' + rows(cur.standings) +
+      '<hr class="sep"><h4>গত সপ্তাহ (' + esc(cur.previousWeekStart || '') + ' থেকে)</h4>' +
+      rows(prev.standings) +
+      (cur.previousAwarded
+        ? '<p><span class="badge green">গত সপ্তাহের পুরস্কার দেওয়া হয়ে গেছে</span></p>'
+        : '<p><button class="btn gold" data-action="contest-award">গত সপ্তাহের পুরস্কার দিন</button></p>' +
+          '<p class="small muted">বাটনে চাপ দিলে সেরা ৩ জনের ব্যালেন্সে পুরস্কার যাবে ও নোটিফিকেশন পাবেন। ' +
+          'একই সপ্তাহে দুইবার পুরস্কার যাবে না।</p>') +
+      '</div>';
+    if (c.awards && c.awards.length) {
+      html += '<div class="card"><h3>দেওয়া পুরস্কার</h3>' + c.awards.map(function (a) {
+        return '<div class="list-row"><div class="grow"><div class="title">' + esc(a.userName || '') +
+          ' — ' + a.rank + ' নম্বর</div><div class="small muted">সপ্তাহ ' + esc(a.weekStart) +
+          ' • ' + a.points + ' পয়েন্ট • ' + fmtDate(a.createdAt) + '</div></div>' +
+          '<b>' + money(a.amount) + '</b></div>';
+      }).join('') + '</div>';
+    }
+    return html;
+  }
+  function adminNotifications() {
+    var list = S.admin.notifications || [];
+    return '<div class="card"><h3>সব ইউজারকে নোটিফিকেশন পাঠান</h3>' +
+      '<p class="muted small">সব ইউজারের অ্যাপে ঘণ্টা আইকনে এই খবর দেখা যাবে।</p>' +
+      '<form data-form="broadcast">' +
+      '<label class="field">শিরোনাম<input type="text" name="title" required maxlength="200" ' +
+      'placeholder="যেমন: আজ রাত ৯টায় পেমেন্ট দেওয়া হবে"></label>' +
+      '<label class="field">লেখা<textarea name="body" required rows="3" maxlength="1000" ' +
+      'placeholder="বিস্তারিত লিখুন"></textarea></label>' +
+      '<button class="btn" type="submit">নোটিফিকেশন পাঠান</button></form></div>' +
+      '<div class="card"><h3>সাম্প্রতিক নোটিফিকেশন</h3>' +
+      (list.length ? list.map(function (n) {
+        return '<div class="list-row"><div class="grow"><div class="title">' + esc(n.title) + '</div>' +
+          '<div class="small muted">' + esc(n.body) + '</div>' +
+          '<div class="small muted">' + esc(n.userName || 'সব ইউজার') + ' • ' + fmtDate(n.createdAt) + '</div></div></div>';
+      }).join('') : '<div class="empty"><div class="big">কোনো নোটিফিকেশন পাঠানো হয়নি</div></div>') +
+      '</div>';
+  }
   function adminReports() {
     var rows = S.admin.report7 || [];
     var maxVal = 1;
@@ -1142,7 +1341,14 @@
       numField('missionSpinTarget', 'মিশনে স্পিন লক্ষ্য', s.missionSpinTarget, '1') +
       numField('scratchDailyLimit', 'দিনে স্ক্র্যাচ কার্ড', s.scratchDailyLimit, '1') +
       numField('levelBonus', 'প্রতি লেভেল বোনাস (টাকা)', s.levelBonus) +
+      numField('referralCommissionPercent', 'রেফার কমিশন (%) — সর্বোচ্চ ৫০', s.referralCommissionPercent) +
+      numField('contestPrize1', 'কুইজ প্রতিযোগিতা ১ম পুরস্কার (টাকা)', s.contestPrize1) +
+      numField('contestPrize2', 'কুইজ প্রতিযোগিতা ২য় পুরস্কার (টাকা)', s.contestPrize2) +
+      numField('contestPrize3', 'কুইজ প্রতিযোগিতা ৩য় পুরস্কার (টাকা)', s.contestPrize3) +
+      numField('rechargeMinWithdraw', 'সর্বনিম্ন মোবাইল রিচার্জ (টাকা)', s.rechargeMinWithdraw) +
       '</div>' +
+      '<label class="field">Telegram বটের ইউজারনেম <span class="hint">(বট চালু হলে বসান, যেমন: bd_income_bot; খালি রাখলে বট বাটন দেখাবে না)</span>' +
+      '<input type="text" name="telegramBotUsername" value="' + esc(s.telegramBotUsername || '') + '" placeholder="bd_income_bot"></label>' +
       '<label class="field">টেলিগ্রাম চ্যানেলের লিংক (জয়েন বাধ্যতামূলক)' +
       '<input type="url" name="telegramUrl" required value="' + esc(s.telegramUrl) + '"></label>' +
       '<label class="field">হোম পেজের নোটিশ <span class="hint">(খালি রাখলে দেখাবে না)</span>' +
@@ -1150,7 +1356,7 @@
       '<div class="form-grid">' +
       '<label class="field">সাপোর্ট WhatsApp নম্বর/লিংক <span class="hint">(খালি রাখলে বাটন দেখাবে না)</span>' +
       '<input type="text" name="supportWhatsapp" value="' + esc(s.supportWhatsapp || '') + '" placeholder="8801XXXXXXXXX"></label>' +
-      '<label class="field">সাপোর্ট Telegram লিংক <span class="hint">(খালি রাখলে বাটন দেখাবে না)</span>' +
+      '<label class="field">সাপোর্ট Telegram লিংক <span class="hint">(খালি রাখলে উপরের মূল চ্যানেল লিংকটাই বাটনে দেখাবে)</span>' +
       '<input type="url" name="supportTelegram" value="' + esc(s.supportTelegram || '') + '" placeholder="https://t.me/..."></label></div>' +
       (SUPABASE_MODE ? '' :
         '<label class="field">নতুন অ্যাডমিন পাসওয়ার্ড <span class="hint">(বদলাতে না চাইলে খালি রাখুন)</span>' +
@@ -1192,6 +1398,7 @@
     else if (view === 'wallet') app.innerHTML = walletView();
     else if (view === 'refer') app.innerHTML = referView();
     else if (view === 'profile') app.innerHTML = profileView();
+    else if (view === 'notifications') app.innerHTML = notificationsView();
     else app.innerHTML = homeView();
     startCountdownTicker();
   }
@@ -1427,9 +1634,9 @@
           u.level || 1, u.referralCode, u.banned ? 'বন্ধ' : 'সক্রিয়', u.createdAt]);
       });
     } else if (kind === 'withdraws') {
-      rows.push(['ইউজার', 'মাধ্যম', 'নম্বর', 'পরিমাণ', 'অবস্থা', 'তারিখ']);
+      rows.push(['ইউজার', 'মাধ্যম', 'অপারেটর', 'নম্বর', 'পরিমাণ', 'অবস্থা', 'তারিখ']);
       S.admin.withdraws.forEach(function (w) {
-        rows.push([w.userName, w.method, w.number, w.amount, w.status, w.createdAt]);
+        rows.push([w.userName, w.method, w.operator || '', w.number, w.amount, w.status, w.createdAt]);
       });
     } else {
       rows.push(['ইউজার', 'ধরন', 'পরিমাণ', 'নোট', 'সময়']);
@@ -1524,6 +1731,18 @@
         { p_submission_id: el.getAttribute('data-id'), p_approve: proofApprove, p_note: '' },
         function () { return C.processProof(db, el.getAttribute('data-id'), proofApprove, ''); },
         proofApprove ? 'অনুমোদন হয়েছে, পুরস্কার গেছে।' : 'প্রুফ বাতিল হয়েছে।');
+    }
+    else if (action === 'mark-read') {
+      if (SUPABASE_MODE) {
+        sbRpc('bd_mark_notifications_read', {}).then(function () { refreshAndRender(); })
+          .catch(function (e) { toast(e.message); });
+      } else { C.markNotificationsRead(db, S.user.id); saveLocalDb(); refreshAndRender(); }
+    }
+    else if (action === 'contest-award') {
+      if (!confirm('গত সপ্তাহের সেরা ৩ জনকে পুরস্কার দেওয়া হবে। নিশ্চিত?')) return;
+      adminCall('bd_admin_award_contest', { p_week_start: null },
+        function () { return C.awardContest(db, null); },
+        'প্রতিযোগিতার পুরস্কার দেওয়া হয়েছে।');
     }
     else if (action === 'copy') copyText(el.getAttribute('data-text'));
     else if (action === 'reload') refreshAndRender();
@@ -1655,9 +1874,9 @@
         } else { authError = 'পাসওয়ার্ড ভুল।'; render(); }
       });
     } else if (kind === 'withdraw') {
-      var wInput = { method: get('method'), number: get('number'), amount: Number(get('amount')) };
+      var wInput = { method: get('method'), operator: get('operator'), number: get('number'), amount: Number(get('amount')) };
       if (SUPABASE_MODE) {
-        sbRpc('bd_request_withdraw', { p_method: wInput.method, p_number: wInput.number, p_amount: wInput.amount })
+        sbRpc('bd_request_withdraw', { p_method: wInput.method, p_number: wInput.number, p_amount: wInput.amount, p_operator: wInput.method === 'recharge' ? wInput.operator : null })
           .then(function () { done(); toast('উইথড্র রিকোয়েস্ট পাঠানো হয়েছে।'); refreshAndRender(); })
           .catch(function (e) { done(); toast(e.message); });
       } else {
@@ -1675,6 +1894,11 @@
         missionBonus: Number(get('missionBonus')), missionQuizTarget: Number(get('missionQuizTarget')),
         missionSpinTarget: Number(get('missionSpinTarget')), scratchDailyLimit: Number(get('scratchDailyLimit')),
         levelBonus: Number(get('levelBonus')),
+        referralCommissionPercent: Number(get('referralCommissionPercent')),
+        contestPrize1: Number(get('contestPrize1')), contestPrize2: Number(get('contestPrize2')),
+        contestPrize3: Number(get('contestPrize3')),
+        rechargeMinWithdraw: Number(get('rechargeMinWithdraw')),
+        telegramBotUsername: get('telegramBotUsername'),
         telegramUrl: get('telegramUrl'), notice: get('notice'),
         supportWhatsapp: get('supportWhatsapp'), supportTelegram: get('supportTelegram')
       };
@@ -1815,7 +2039,25 @@
         if (!pfr.ok) { toast(pfr.error); return; }
         saveLocalDb(); editingProofId = null; toast('টাস্ক সেভ হয়েছে।'); refreshAndRender();
       }
+    } else if (kind === 'broadcast') {
+      var bTitle = get('title'), bBody = get('body');
+      if (SUPABASE_MODE) {
+        sbRpc('bd_admin_broadcast_notification', { p_title: bTitle, p_body: bBody })
+          .then(function () { done(); toast('নোটিফিকেশন পাঠানো হয়েছে।'); refreshAndRender(); })
+          .catch(function (e) { done(); toast(e.message); });
+      } else {
+        var br = C.broadcastNotification(db, bTitle, bBody); done();
+        if (!br.ok) { toast(br.error); return; }
+        saveLocalDb(); toast('নোটিফিকেশন পাঠানো হয়েছে।'); refreshAndRender();
+      }
     } else done();
+  });
+
+  document.addEventListener('change', function (ev) {
+    if (ev.target && ev.target.id === 'wdMethod') {
+      var wrap = document.getElementById('wdOperatorWrap');
+      if (wrap) wrap.hidden = ev.target.value !== 'recharge';
+    }
   });
 
   function completeSupabaseProfile() {

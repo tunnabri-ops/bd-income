@@ -67,7 +67,10 @@
       checkinReward: 1, checkinStreakBonus: 5,
       missionBonus: 5, missionQuizTarget: 5, missionSpinTarget: 1,
       scratchDailyLimit: 2, levelBonus: 10,
-      minWithdraw: 100, telegramUrl: TELEGRAM_DEFAULT,
+      referralCommissionPercent: 5,
+      contestPrize1: 100, contestPrize2: 50, contestPrize3: 25,
+      rechargeMinWithdraw: 20,
+      minWithdraw: 100, telegramUrl: TELEGRAM_DEFAULT, telegramBotUsername: '',
       notice: '', supportWhatsapp: '', supportTelegram: '',
       adminPasswordHash: ADMIN_DEFAULT_HASH
     };
@@ -75,14 +78,15 @@
 
   function createDb() {
     return {
-      version: 2, settings: defaultSettings(), users: [], ledger: [],
+      version: 3, settings: defaultSettings(), users: [], ledger: [],
       referrals: [], claims: [], withdraws: [],
       quizQuestions: SEED_QUIZ.map(function (q, i) {
         return { id: 'quiz_' + (i + 1), question: q[0], options: q[1].slice(), answer: q[2], active: true };
       }),
       adTasks: [], ytTasks: [], socialTasks: [], videoTasks: [],
       promoCodes: [], promoRedemptions: [],
-      proofTasks: [], proofSubmissions: [], levelClaims: []
+      proofTasks: [], proofSubmissions: [], levelClaims: [],
+      notifications: [], notificationReads: [], contestAwards: []
     };
   }
 
@@ -96,17 +100,23 @@
     });
     ['users', 'ledger', 'referrals', 'claims', 'withdraws', 'quizQuestions',
      'adTasks', 'ytTasks', 'socialTasks', 'videoTasks', 'promoCodes',
-     'promoRedemptions', 'proofTasks', 'proofSubmissions', 'levelClaims'
+     'promoRedemptions', 'proofTasks', 'proofSubmissions', 'levelClaims',
+     'notifications', 'notificationReads', 'contestAwards'
     ].forEach(function (k) { if (!Array.isArray(db[k])) db[k] = []; });
     db.users.forEach(function (u) {
+      if (!u.telegramVerifyCode) u.telegramVerifyCode = makeVerifyCode(db);
       if (u.level === undefined) u.level = 1;
       if (u.checkinStreak === undefined) u.checkinStreak = 0;
       if (u.lastCheckinDate === undefined) u.lastCheckinDate = null;
     });
+    db.claims.forEach(function (c) {
+      if (c.correct === undefined) c.correct = c.kind === 'quiz' && c.amount > 0;
+    });
+    db.withdraws.forEach(function (w) { if (w.operator === undefined) w.operator = null; });
     db.referrals.forEach(function (r) {
       if (!r.status) { r.status = 'paid'; r.paidAt = r.createdAt; }
     });
-    db.version = 2;
+    db.version = 3;
     return db;
   }
 
@@ -124,10 +134,26 @@
     return code;
   }
 
+  function makeVerifyCode(db) {
+    var code;
+    do {
+      code = 'TG' + Math.random().toString(36).slice(2, 12).toUpperCase();
+    } while (db.users.some(function (u) { return u.telegramVerifyCode === code; }));
+    return code;
+  }
+
   var EARN_TYPES = {
     referral: 1, quiz: 1, ad: 1, youtube: 1, spin: 1, checkin: 1,
-    mission: 1, scratch: 1, promo: 1, social: 1, video: 1, proof: 1, level: 1
+    mission: 1, scratch: 1, promo: 1, social: 1, video: 1, proof: 1, level: 1,
+    commission: 1, contest: 1
   };
+  // Referrer earns a % of these. NOT referral bonus / commission itself
+  // (no recursion) / level bonus / admin adjust / withdraw refund.
+  var COMMISSION_TYPES = {
+    quiz: 1, ad: 1, youtube: 1, social: 1, video: 1, spin: 1,
+    checkin: 1, scratch: 1, mission: 1, promo: 1, proof: 1, contest: 1
+  };
+  var RECHARGE_OPERATORS = ['Grameenphone', 'Banglalink', 'Robi', 'Airtel', 'Teletalk'];
   var FIRST_EARN_KINDS = { quiz: 1, spin: 1, checkin: 1, scratch: 1, ad: 1, youtube: 1, social: 1, video: 1 };
 
   function paidReferralCount(db, userId) {
@@ -182,15 +208,66 @@
     }
   }
 
-  function addLedger(db, user, type, amount, note, now) {
+  function addNotification(db, userId, title, body, kind, now) {
+    var n = {
+      id: uid('notif'), userId: userId || null, title: String(title || '').slice(0, 200),
+      body: String(body || '').slice(0, 1000), kind: kind || 'system',
+      createdAt: new Date(now || Date.now()).toISOString()
+    };
+    db.notifications.push(n);
+    return n;
+  }
+  function broadcastNotification(db, title, body, now) {
+    if (!String(title || '').trim()) return fail('নোটিফিকেশনের শিরোনাম লিখুন।');
+    if (!String(body || '').trim()) return fail('নোটিফিকেশনের লেখা লিখুন।');
+    return ok({ notification: addNotification(db, null, title, body, 'broadcast', now) });
+  }
+  function notificationsFor(db, userId) {
+    var user = findUser(db, userId);
+    if (!user) return { list: [], unread: 0 };
+    var readIds = {};
+    db.notificationReads.forEach(function (r) {
+      if (r.userId === userId) readIds[r.notificationId] = true;
+    });
+    var list = db.notifications.filter(function (n) {
+      return n.userId === userId ||
+        (n.userId === null && n.createdAt >= user.createdAt);
+    }).slice().reverse().slice(0, 50).map(function (n) {
+      return Object.assign({}, n, { read: !!readIds[n.id] });
+    });
+    return { list: list, unread: list.filter(function (n) { return !n.read; }).length };
+  }
+  function markNotificationsRead(db, userId, now) {
+    var info = notificationsFor(db, userId);
+    info.list.forEach(function (n) {
+      if (!n.read) db.notificationReads.push({
+        userId: userId, notificationId: n.id,
+        readAt: new Date(now || Date.now()).toISOString()
+      });
+    });
+    return ok({ marked: info.unread });
+  }
+
+  function addLedger(db, user, type, amount, note, now, meta) {
     user.balance = round2(user.balance + amount);
     if (amount > 0 && EARN_TYPES[type]) user.totalEarned = round2(user.totalEarned + amount);
     var entry = {
       id: uid('led'), userId: user.id, type: type, amount: round2(amount),
-      balanceAfter: user.balance, note: note || '', createdAt: new Date(now || Date.now()).toISOString()
+      balanceAfter: user.balance, note: note || '',
+      referredId: meta && meta.referredId ? meta.referredId : null,
+      createdAt: new Date(now || Date.now()).toISOString()
     };
     db.ledger.push(entry);
     if (amount > 0 && EARN_TYPES[type] && type !== 'level') maybeLevelUp(db, user, now);
+    if (amount > 0 && COMMISSION_TYPES[type] && user.referredBy) {
+      var referrer = findUser(db, user.referredBy);
+      var pct = Math.min(50, Math.max(0, Number(db.settings.referralCommissionPercent) || 0));
+      var commission = round2(amount * pct / 100);
+      if (referrer && !referrer.banned && commission >= 0.01) {
+        addLedger(db, referrer, 'commission', commission,
+          'রেফার কমিশন — ' + user.name, now, { referredId: user.id });
+      }
+    }
     return entry;
   }
 
@@ -225,7 +302,8 @@
 
     var user = {
       id: uid('user'), name: name, phone: phone, email: email, passHash: input.passHash,
-      referralCode: makeReferralCode(db, name), referredBy: referrer ? referrer.id : null,
+      referralCode: makeReferralCode(db, name), telegramVerifyCode: makeVerifyCode(db),
+      referredBy: referrer ? referrer.id : null,
       telegramJoined: false, telegramJoinedAt: null, banned: false,
       balance: 0, totalEarned: 0, totalWithdrawn: 0,
       level: 1, checkinStreak: 0, lastCheckinDate: null,
@@ -266,6 +344,21 @@
     return ok({ user: user });
   }
 
+  function verifyTelegramBot(db, code, now) {
+    var clean = String(code || '').trim().toUpperCase();
+    var user = db.users.find(function (u) { return u.telegramVerifyCode === clean; });
+    if (!user) return fail('যাচাই কোডটি সঠিক নয়।');
+    var wasJoined = user.telegramJoined;
+    user.telegramJoined = true;
+    user.telegramJoinedAt = user.telegramJoinedAt || new Date(now || Date.now()).toISOString();
+    if (!wasJoined) {
+      addNotification(db, user.id, 'টেলিগ্রাম যাচাই সম্পন্ন',
+        'আপনার টেলিগ্রাম জয়েন যাচাই হয়েছে। এখন আয় শুরু করতে পারবেন।', 'telegram', now);
+    }
+    maybePayReferral(db, user, now);
+    return ok({ user: user, alreadyJoined: wasJoined });
+  }
+
   function guardEarn(db, userId) {
     var user = findUser(db, userId);
     if (!user) return { error: 'ইউজার পাওয়া যায়নি।' };
@@ -280,10 +373,11 @@
       return c.userId === userId && c.kind === kind && c.dateDhaka === today;
     });
   }
-  function addClaim(db, userId, kind, refId, amount, now) {
+  function addClaim(db, userId, kind, refId, amount, now, extra) {
     var claim = {
       id: uid('claim'), userId: userId, kind: kind, refId: refId || null,
-      amount: round2(amount), dateDhaka: dhakaDate(now),
+      amount: round2(amount), correct: !!(extra && extra.correct),
+      dateDhaka: dhakaDate(now),
       createdAt: new Date(now || Date.now()).toISOString()
     };
     db.claims.push(claim);
@@ -299,7 +393,7 @@
     if (today.length >= db.settings.quizDailyLimit) return fail('আজকের কুইজের লিমিট শেষ। আগামীকাল আবার চেষ্টা করুন।');
     var correct = Number(optionIndex) === q.answer;
     var reward = correct ? round2(db.settings.quizReward) : 0;
-    addClaim(db, userId, 'quiz', questionId, reward, now);
+    addClaim(db, userId, 'quiz', questionId, reward, now, { correct: correct });
     if (reward > 0) addLedger(db, g.user, 'quiz', reward, 'কুইজ — সঠিক উত্তর', now);
     maybePayReferral(db, g.user, now);
     return ok({ correct: correct, reward: reward, correctOption: q.answer, balance: g.user.balance });
@@ -503,6 +597,15 @@
     if (approve && user && task && round2(task.reward) > 0) {
       addLedger(db, user, 'proof', round2(task.reward), 'প্রুফ টাস্ক — ' + task.title, now);
     }
+    if (user) {
+      addNotification(db, user.id,
+        approve ? 'প্রুফ অনুমোদিত হয়েছে' : 'প্রুফ বাতিল হয়েছে',
+        approve
+          ? ('“' + (task ? task.title : 'প্রুফ টাস্ক') + '” এর পুরস্কার ব্যালেন্সে যোগ হয়েছে।')
+          : ('“' + (task ? task.title : 'প্রুফ টাস্ক') + '” এর প্রুফ বাতিল হয়েছে।' +
+             (sub.adminNote ? ' কারণ: ' + sub.adminNote : '')),
+        'proof', now);
+    }
     return ok({ submission: sub });
   }
 
@@ -553,6 +656,106 @@
     };
   }
 
+  function addDaysStr(dateStr, days) {
+    return new Date(new Date(dateStr + 'T00:00:00Z').getTime() + days * 86400000)
+      .toISOString().slice(0, 10);
+  }
+  function contestStandings(db, weekStart, userId) {
+    var weekEnd = addDaysStr(weekStart, 6);
+    var map = {};
+    db.claims.forEach(function (c) {
+      if (c.kind !== 'quiz' || !c.correct) return;
+      if (c.dateDhaka < weekStart || c.dateDhaka > weekEnd) return;
+      if (!map[c.userId]) map[c.userId] = { userId: c.userId, points: 0, reachedAt: c.createdAt };
+      map[c.userId].points += 1;
+      if (c.createdAt > map[c.userId].reachedAt) map[c.userId].reachedAt = c.createdAt;
+    });
+    // Tie rule: whoever reached the score first ranks higher;
+    // userId is the final deterministic tiebreak.
+    var rows = Object.keys(map).map(function (id) { return map[id]; })
+      .sort(function (a, b) {
+        return b.points - a.points ||
+          (a.reachedAt < b.reachedAt ? -1 : a.reachedAt > b.reachedAt ? 1 : 0) ||
+          (a.userId < b.userId ? -1 : 1);
+      });
+    var myRank = null, myPoints = 0;
+    rows.forEach(function (r, i) {
+      if (r.userId === userId) { myRank = i + 1; myPoints = r.points; }
+    });
+    return {
+      weekStart: weekStart, weekEnd: weekEnd,
+      standings: rows.slice(0, 10).map(function (r, i) {
+        var u = findUser(db, r.userId);
+        return { rank: i + 1, name: maskName(u ? u.name : ''), points: r.points };
+      }),
+      myRank: myRank, myPoints: myPoints
+    };
+  }
+  function contestInfo(db, userId, now) {
+    var weekStart = weekStartDhaka(now);
+    var prevStart = addDaysStr(weekStart, -7);
+    var prizes = [round2(db.settings.contestPrize1), round2(db.settings.contestPrize2),
+      round2(db.settings.contestPrize3)];
+    var prevAwards = db.contestAwards.filter(function (a) { return a.weekStart === prevStart; })
+      .sort(function (a, b) { return a.rank - b.rank; })
+      .map(function (a) {
+        var u = findUser(db, a.userId);
+        return { rank: a.rank, name: maskName(u ? u.name : ''), points: a.points, amount: a.amount };
+      });
+    var current = contestStandings(db, weekStart, userId);
+    current.prizes = prizes;
+    current.previousWeekStart = prevStart;
+    current.previousWinners = prevAwards;
+    current.previousAwarded = prevAwards.length > 0;
+    return current;
+  }
+  function awardContest(db, weekStart, now) {
+    var currentWeek = weekStartDhaka(now);
+    var target = weekStart || addDaysStr(currentWeek, -7);
+    if (!/^\d{4}-\d{2}-\d{2}$/.test(target)) return fail('সপ্তাহের তারিখ সঠিক নয়।');
+    if (target >= currentWeek) return fail('চলতি সপ্তাহ শেষ হওয়ার পর পুরস্কার দেওয়া যাবে।');
+    var existing = db.contestAwards.filter(function (a) { return a.weekStart === target; });
+    if (existing.length) return ok({ alreadyAwarded: true, awards: existing });
+    var prizes = [round2(db.settings.contestPrize1), round2(db.settings.contestPrize2),
+      round2(db.settings.contestPrize3)];
+    var rows = contestStandings(db, target, null).standings;
+    // standings are masked; recompute winners with ids via claims
+    var weekEnd = addDaysStr(target, 6), map = {};
+    db.claims.forEach(function (c) {
+      if (c.kind !== 'quiz' || !c.correct) return;
+      if (c.dateDhaka < target || c.dateDhaka > weekEnd) return;
+      if (!map[c.userId]) map[c.userId] = { userId: c.userId, points: 0, reachedAt: c.createdAt };
+      map[c.userId].points += 1;
+      if (c.createdAt > map[c.userId].reachedAt) map[c.userId].reachedAt = c.createdAt;
+    });
+    var winners = Object.keys(map).map(function (id) { return map[id]; })
+      .sort(function (a, b) {
+        return b.points - a.points ||
+          (a.reachedAt < b.reachedAt ? -1 : a.reachedAt > b.reachedAt ? 1 : 0) ||
+          (a.userId < b.userId ? -1 : 1);
+      }).slice(0, 3);
+    var awards = [];
+    winners.forEach(function (w, i) {
+      var user = findUser(db, w.userId);
+      var amount = prizes[i];
+      var award = {
+        id: uid('contest'), weekStart: target, rank: i + 1, userId: w.userId,
+        points: w.points, amount: amount,
+        createdAt: new Date(now || Date.now()).toISOString()
+      };
+      db.contestAwards.push(award);
+      awards.push(award);
+      if (user && amount > 0) {
+        addLedger(db, user, 'contest', amount,
+          'সাপ্তাহিক কুইজ প্রতিযোগিতা — ' + (i + 1) + ' নম্বর পুরস্কার', now);
+        addNotification(db, user.id, 'কুইজ প্রতিযোগিতার পুরস্কার পেয়েছেন!',
+          'গত সপ্তাহের প্রতিযোগিতায় আপনি ' + (i + 1) + ' নম্বর হয়েছেন। ' +
+          amount + ' টাকা ব্যালেন্সে যোগ হয়েছে।', 'contest', now);
+      }
+    });
+    return ok({ alreadyAwarded: false, awards: awards, weekStart: target });
+  }
+
   function report7(db, now) {
     var rows = [];
     for (var i = 6; i >= 0; i--) {
@@ -577,19 +780,35 @@
     if (!user) return fail('ইউজার পাওয়া যায়নি।');
     if (user.banned) return fail('আপনার অ্যাকাউন্টটি বন্ধ করা হয়েছে।');
     var method = String(input.method || '');
-    if (method !== 'bKash' && method !== 'Nagad') return fail('bKash অথবা Nagad বেছে নিন।');
-    if (!validPhone(input.number)) return fail('সঠিক ১১ ডিজিটের ' + method + ' নম্বর দিন।');
+    if (method !== 'bKash' && method !== 'Nagad' && method !== 'recharge') {
+      return fail('bKash, Nagad অথবা মোবাইল রিচার্জ বেছে নিন।');
+    }
+    var operator = method === 'recharge' ? String(input.operator || '').trim() : null;
+    if (method === 'recharge' && RECHARGE_OPERATORS.indexOf(operator) === -1) {
+      return fail('মোবাইল অপারেটর বেছে নিন।');
+    }
+    if (!validPhone(input.number)) {
+      return fail('সঠিক ১১ ডিজিটের ' + (method === 'recharge' ? 'মোবাইল' : method) + ' নম্বর দিন।');
+    }
     var amount = round2(input.amount);
     if (!(amount > 0)) return fail('সঠিক পরিমাণ লিখুন।');
-    if (amount < db.settings.minWithdraw) return fail('সর্বনিম্ন উইথড্র ' + db.settings.minWithdraw + ' টাকা।');
+    var minAmount = method === 'recharge'
+      ? round2(db.settings.rechargeMinWithdraw) : round2(db.settings.minWithdraw);
+    if (amount < minAmount) {
+      return fail(method === 'recharge'
+        ? 'সর্বনিম্ন রিচার্জ ' + minAmount + ' টাকা।'
+        : 'সর্বনিম্ন উইথড্র ' + minAmount + ' টাকা।');
+    }
     if (amount > user.balance) return fail('ব্যালেন্সে এত টাকা নেই। আপনার ব্যালেন্স ' + user.balance + ' টাকা।');
     var w = {
-      id: uid('wd'), userId: userId, method: method, number: String(input.number).trim(),
+      id: uid('wd'), userId: userId, method: method, operator: operator,
+      number: String(input.number).trim(),
       amount: amount, status: 'pending', note: '',
       createdAt: new Date(now || Date.now()).toISOString(), processedAt: null
     };
     db.withdraws.push(w);
-    addLedger(db, user, 'withdraw_request', -amount, 'উইথড্র রিকোয়েস্ট — ' + method + ' ' + w.number, now);
+    addLedger(db, user, 'withdraw_request', -amount,
+      'উইথড্র রিকোয়েস্ট — ' + (method === 'recharge' ? 'রিচার্জ ' + operator : method) + ' ' + w.number, now);
     return ok({ withdraw: w, balance: user.balance });
   }
 
@@ -604,6 +823,13 @@
     if (user) {
       if (approve) user.totalWithdrawn = round2(user.totalWithdrawn + w.amount);
       else addLedger(db, user, 'withdraw_refund', w.amount, 'উইথড্র বাতিল — টাকা ফেরত', now);
+      addNotification(db, user.id,
+        approve ? 'উইথড্র পেমেন্ট হয়েছে' : 'উইথড্র বাতিল হয়েছে',
+        approve
+          ? (w.amount + ' টাকা ' + (w.method === 'recharge'
+              ? ('রিচার্জ (' + w.operator + ')') : w.method) + ' ' + w.number + ' নম্বরে পাঠানো হয়েছে।')
+          : (w.amount + ' টাকার উইথড্র বাতিল হয়েছে, টাকা ব্যালেন্সে ফেরত গেছে।'),
+        'withdraw', now);
     }
     return ok({ withdraw: w });
   }
@@ -627,7 +853,9 @@
 
   var NUMERIC_SETTINGS = ['referralBonus', 'quizReward', 'quizDailyLimit', 'adDailyLimit',
     'spinDailyLimit', 'minWithdraw', 'checkinReward', 'checkinStreakBonus',
-    'missionBonus', 'missionQuizTarget', 'missionSpinTarget', 'scratchDailyLimit', 'levelBonus'];
+    'missionBonus', 'missionQuizTarget', 'missionSpinTarget', 'scratchDailyLimit', 'levelBonus',
+    'referralCommissionPercent', 'contestPrize1', 'contestPrize2', 'contestPrize3',
+    'rechargeMinWithdraw'];
   function updateSettings(db, patch) {
     patch = patch || {};
     for (var i = 0; i < NUMERIC_SETTINGS.length; i++) {
@@ -635,12 +863,22 @@
       if (patch[k] !== undefined) {
         var v = Number(patch[k]);
         if (isNaN(v) || v < 0) return fail(k + ' এর মান সঠিক নয়।');
+        if (k === 'referralCommissionPercent' && v > 50) {
+          return fail('রেফার কমিশন সর্বোচ্চ ৫০% দেওয়া যাবে।');
+        }
         db.settings[k] = /Limit|Target/.test(k) ? Math.floor(v) : round2(v);
       }
     }
     if (patch.telegramUrl !== undefined) {
       if (!validUrl(patch.telegramUrl)) return fail('সঠিক টেলিগ্রাম লিংক দিন।');
       db.settings.telegramUrl = String(patch.telegramUrl).trim();
+    }
+    if (patch.telegramBotUsername !== undefined) {
+      var botName = String(patch.telegramBotUsername).trim().replace(/^@/, '');
+      if (botName && !/^[A-Za-z0-9_]{5,32}$/.test(botName)) {
+        return fail('সঠিক Telegram বটের ইউজারনেম দিন (যেমন: bd_income_bot)।');
+      }
+      db.settings.telegramBotUsername = botName;
     }
     if (patch.notice !== undefined) db.settings.notice = String(patch.notice).slice(0, 500);
     if (patch.supportWhatsapp !== undefined) {
@@ -796,7 +1034,7 @@
   }
 
   function validateDb(db) {
-    return !!(db && (db.version === 1 || db.version === 2) &&
+    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3) &&
       Array.isArray(db.users) && Array.isArray(db.ledger) &&
       db.settings && Array.isArray(db.quizQuestions) && Array.isArray(db.adTasks) &&
       Array.isArray(db.ytTasks) && Array.isArray(db.withdraws) && Array.isArray(db.claims));
@@ -809,6 +1047,11 @@
     createDb: createDb, migrateDb: migrateDb, defaultSettings: defaultSettings, dhakaDate: dhakaDate,
     validPhone: validPhone, validEmail: validEmail, validUrl: validUrl,
     registerUser: registerUser, loginUser: loginUser, confirmTelegram: confirmTelegram,
+    verifyTelegramBot: verifyTelegramBot, RECHARGE_OPERATORS: RECHARGE_OPERATORS,
+    addNotification: addNotification, broadcastNotification: broadcastNotification,
+    notificationsFor: notificationsFor, markNotificationsRead: markNotificationsRead,
+    contestStandings: contestStandings, contestInfo: contestInfo, awardContest: awardContest,
+    weekStartDhaka: weekStartDhaka,
     answerQuiz: answerQuiz, claimTimedTask: claimTimedTask, spin: spin,
     checkin: checkin, checkinState: checkinState,
     missionState: missionState, claimMission: claimMission,
