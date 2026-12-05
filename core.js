@@ -1,0 +1,828 @@
+/* BD INCOME — core business logic (pure, no DOM). UMD: browser + Node tests. */
+(function (root, factory) {
+  if (typeof module === 'object' && module.exports) module.exports = factory();
+  else root.BDCore = factory();
+})(typeof self !== 'undefined' ? self : this, function () {
+  'use strict';
+
+  var ADMIN_DEFAULT_HASH = '1151949572dedf6dcecae83642ec5c14c4adffe95ffa08e7ecbe313bd67d1867'; // sha256("BdIncome@2026")
+  var TELEGRAM_DEFAULT = 'https://t.me/onlineincomefreetipsallonlineincomefreetipsall';
+
+  var SPIN_SEGMENTS = [
+    { prize: 0, weight: 18 }, { prize: 1, weight: 20 }, { prize: 2, weight: 15 },
+    { prize: 0, weight: 12 }, { prize: 1, weight: 12 }, { prize: 3, weight: 10 },
+    { prize: 5, weight: 8 }, { prize: 10, weight: 5 }
+  ];
+
+
+  var SEED_QUIZ = [
+    ['বাংলাদেশের রাজধানী কোনটি?', ['ঢাকা', 'চট্টগ্রাম', 'খুলনা', 'রাজশাহী'], 0],
+    ['বাংলাদেশের জাতীয় ফুল কোনটি?', ['গোলাপ', 'শাপলা', 'জবা', 'সূর্যমুখী'], 1],
+    ['বাংলাদেশের জাতীয় পাখি কোনটি?', ['কাক', 'শালিক', 'দোয়েল', 'টিয়া'], 2],
+    ['বাংলাদেশের স্বাধীনতা দিবস কবে?', ['১৬ ডিসেম্বর', '২৬ মার্চ', '২১ ফেব্রুয়ারি', '১৪ এপ্রিল'], 1],
+    ['বাংলাদেশের বিজয় দিবস কবে?', ['২৬ মার্চ', '১৫ আগস্ট', '১৬ ডিসেম্বর', '৭ মার্চ'], 2],
+    ['বাংলা নববর্ষ কোন তারিখে পালিত হয়?', ['১ বৈশাখ', '১ জানুয়ারি', '১০ বৈশাখ', '৩০ চৈত্র'], 0],
+    ['বাংলাদেশের সবচেয়ে বড় নদী কোনটি?', ['যমুনা', 'মেঘনা', 'পদ্মা', 'ব্রহ্মপুত্র'], 1],
+    ['বাংলাদেশের মুদ্রার নাম কী?', ['রুপি', 'ডলার', 'টাকা', 'পাউন্ড'], 2],
+    ['পানির রাসায়নিক সংকেত কোনটি?', ['CO2', 'H2O', 'O2', 'NaCl'], 1],
+    ['সূর্য কোন দিকে ওঠে?', ['পশ্চিম', 'উত্তর', 'দক্ষিণ', 'পূর্ব'], 3],
+    ['এক সপ্তাহে কত দিন থাকে?', ['৫ দিন', '৬ দিন', '৭ দিন', '৮ দিন'], 2],
+    ['বাংলাদেশের জাতীয় খেলা কোনটি?', ['ক্রিকেট', 'ফুটবল', 'কাবাডি', 'ব্যাডমিন্টন'], 2],
+    ['ঢাকা কোন নদীর তীরে অবস্থিত?', ['বুড়িগঙ্গা', 'পদ্মা', 'মেঘনা', 'কর্ণফুলী'], 0],
+    ['বাংলাদেশের সর্বোচ্চ পর্বতশৃঙ্গ কোনটি?', ['কেওক্রাডং', 'সাকা হাফং', 'তাজিংডং', 'মারায়ন তং'], 1],
+    ['মানবদেহের সবচেয়ে বড় অঙ্গ কোনটি?', ['হৃদপিণ্ড', 'যকৃত', 'ত্বক', 'মস্তিষ্ক'], 2],
+    ['১০০০ মিলিলিটারে কত লিটার হয়?', ['১ লিটার', '২ লিটার', '১০ লিটার', '০.৫ লিটার'], 0],
+    ['বাংলাদেশের জাতীয় সংগীতের রচয়িতা কে?', ['কাজী নজরুল ইসলাম', 'রবীন্দ্রনাথ ঠাকুর', 'জসীমউদ্দীন', 'সুকান্ত ভট্টাচার্য'], 1],
+    ['কম্পিউটারের মস্তিষ্ক বলা হয় কোনটিকে?', ['মনিটর', 'কীবোর্ড', 'সিপিইউ', 'মাউস'], 2],
+    ['বাংলাদেশে মোট কয়টি বিভাগ আছে?', ['৬টি', '৭টি', '৮টি', '৯টি'], 2],
+    ['চাঁদ পৃথিবীর চারদিকে ঘুরতে প্রায় কত দিন লাগে?', ['৭ দিন', '১৫ দিন', '২৭ দিন', '৩৬৫ দিন'], 2]
+  ];
+
+  function uid(prefix) {
+    return (prefix || 'id') + '_' + Date.now().toString(36) + Math.random().toString(36).slice(2, 10);
+  }
+  function round2(n) { return Math.round((Number(n) || 0) * 100) / 100; }
+  function fail(error) { return { ok: false, error: error }; }
+  function ok(extra) { var r = { ok: true }; if (extra) for (var k in extra) r[k] = extra[k]; return r; }
+
+  function dhakaDate(now) {
+    var d = now ? new Date(now) : new Date();
+    // en-CA gives YYYY-MM-DD
+    return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
+  }
+
+  var SCRATCH_PRIZES = [
+    { prize: 0, weight: 40 }, { prize: 1, weight: 35 },
+    { prize: 2, weight: 20 }, { prize: 5, weight: 5 }
+  ];
+  // level -> [paid referrals needed, total earned needed] (either one)
+  var LEVEL_THRESHOLDS = [
+    null, null, [5, 200], [15, 500], [30, 1000], [50, 2000]
+  ];
+
+  function defaultSettings() {
+    return {
+      referralBonus: 10, quizReward: 1, quizDailyLimit: 10,
+      adDailyLimit: 10, spinDailyLimit: 3,
+      checkinReward: 1, checkinStreakBonus: 5,
+      missionBonus: 5, missionQuizTarget: 5, missionSpinTarget: 1,
+      scratchDailyLimit: 2, levelBonus: 10,
+      minWithdraw: 100, telegramUrl: TELEGRAM_DEFAULT,
+      notice: '', supportWhatsapp: '', supportTelegram: '',
+      adminPasswordHash: ADMIN_DEFAULT_HASH
+    };
+  }
+
+  function createDb() {
+    return {
+      version: 2, settings: defaultSettings(), users: [], ledger: [],
+      referrals: [], claims: [], withdraws: [],
+      quizQuestions: SEED_QUIZ.map(function (q, i) {
+        return { id: 'quiz_' + (i + 1), question: q[0], options: q[1].slice(), answer: q[2], active: true };
+      }),
+      adTasks: [], ytTasks: [], socialTasks: [], videoTasks: [],
+      promoCodes: [], promoRedemptions: [],
+      proofTasks: [], proofSubmissions: [], levelClaims: []
+    };
+  }
+
+  // Old (v1) local data must keep working: fill in everything v2 added.
+  function migrateDb(db) {
+    if (!db || typeof db !== 'object') return db;
+    var defaults = defaultSettings();
+    db.settings = db.settings || {};
+    Object.keys(defaults).forEach(function (k) {
+      if (db.settings[k] === undefined) db.settings[k] = defaults[k];
+    });
+    ['users', 'ledger', 'referrals', 'claims', 'withdraws', 'quizQuestions',
+     'adTasks', 'ytTasks', 'socialTasks', 'videoTasks', 'promoCodes',
+     'promoRedemptions', 'proofTasks', 'proofSubmissions', 'levelClaims'
+    ].forEach(function (k) { if (!Array.isArray(db[k])) db[k] = []; });
+    db.users.forEach(function (u) {
+      if (u.level === undefined) u.level = 1;
+      if (u.checkinStreak === undefined) u.checkinStreak = 0;
+      if (u.lastCheckinDate === undefined) u.lastCheckinDate = null;
+    });
+    db.referrals.forEach(function (r) {
+      if (!r.status) { r.status = 'paid'; r.paidAt = r.createdAt; }
+    });
+    db.version = 2;
+    return db;
+  }
+
+  function findUser(db, userId) { return db.users.find(function (u) { return u.id === userId; }) || null; }
+  function validPhone(phone) { return /^01[3-9]\d{8}$/.test(String(phone || '').trim()); }
+  function validEmail(email) { return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(email || '').trim()); }
+  function validUrl(url) { return /^https?:\/\/[^\s]+\.[^\s]+$/.test(String(url || '').trim()); }
+
+  function makeReferralCode(db, name) {
+    var base = String(name || 'BD').replace(/[^A-Za-z]/g, '').toUpperCase().slice(0, 4) || 'BD';
+    var code;
+    do {
+      code = base + Math.random().toString(36).slice(2, 7).toUpperCase();
+    } while (db.users.some(function (u) { return u.referralCode === code; }));
+    return code;
+  }
+
+  var EARN_TYPES = {
+    referral: 1, quiz: 1, ad: 1, youtube: 1, spin: 1, checkin: 1,
+    mission: 1, scratch: 1, promo: 1, social: 1, video: 1, proof: 1, level: 1
+  };
+  var FIRST_EARN_KINDS = { quiz: 1, spin: 1, checkin: 1, scratch: 1, ad: 1, youtube: 1, social: 1, video: 1 };
+
+  function paidReferralCount(db, userId) {
+    return db.referrals.filter(function (r) {
+      return r.referrerId === userId && r.status === 'paid';
+    }).length;
+  }
+  function computeLevel(db, user) {
+    var refs = paidReferralCount(db, user.id);
+    var level = 1;
+    for (var l = 2; l < LEVEL_THRESHOLDS.length; l++) {
+      var t = LEVEL_THRESHOLDS[l];
+      if (refs >= t[0] || user.totalEarned >= t[1]) level = l;
+    }
+    return level;
+  }
+  function maybeLevelUp(db, user, now) {
+    if (!user || user.level === undefined) return;
+    var target = computeLevel(db, user);
+    while (user.level < target) {
+      user.level += 1;
+      var already = db.levelClaims.some(function (c) {
+        return c.userId === user.id && c.level === user.level;
+      });
+      if (!already) {
+        var bonus = round2(db.settings.levelBonus);
+        db.levelClaims.push({
+          id: uid('lvl'), userId: user.id, level: user.level, amount: bonus,
+          createdAt: new Date(now || Date.now()).toISOString()
+        });
+        if (bonus > 0) addLedger(db, user, 'level', bonus, 'লেভেল ' + user.level + ' বোনাস', now);
+      }
+    }
+  }
+  // Referral bonus is held until the referred user joins Telegram AND
+  // completes a first earning action — this stops fake-account farming.
+  function maybePayReferral(db, user, now) {
+    if (!user || !user.telegramJoined) return;
+    var pending = db.referrals.find(function (r) {
+      return r.referredId === user.id && r.status === 'pending';
+    });
+    if (!pending) return;
+    var earned = db.claims.some(function (c) {
+      return c.userId === user.id && FIRST_EARN_KINDS[c.kind];
+    });
+    if (!earned) return;
+    var referrer = findUser(db, pending.referrerId);
+    pending.status = 'paid';
+    pending.paidAt = new Date(now || Date.now()).toISOString();
+    if (referrer && !referrer.banned && pending.amount > 0) {
+      addLedger(db, referrer, 'referral', pending.amount, 'রেফার বোনাস — ' + user.name, now);
+    }
+  }
+
+  function addLedger(db, user, type, amount, note, now) {
+    user.balance = round2(user.balance + amount);
+    if (amount > 0 && EARN_TYPES[type]) user.totalEarned = round2(user.totalEarned + amount);
+    var entry = {
+      id: uid('led'), userId: user.id, type: type, amount: round2(amount),
+      balanceAfter: user.balance, note: note || '', createdAt: new Date(now || Date.now()).toISOString()
+    };
+    db.ledger.push(entry);
+    if (amount > 0 && EARN_TYPES[type] && type !== 'level') maybeLevelUp(db, user, now);
+    return entry;
+  }
+
+  function credit(db, userId, amount, type, note, now) {
+    var user = findUser(db, userId);
+    if (!user) return fail('ইউজার পাওয়া যায়নি।');
+    amount = round2(amount);
+    if (!(amount > 0)) return fail('পরিমাণ সঠিক নয়।');
+    var entry = addLedger(db, user, type, amount, note, now);
+    return ok({ user: user, entry: entry });
+  }
+
+  function registerUser(db, input, now) {
+    input = input || {};
+    var name = String(input.name || '').trim();
+    var phone = String(input.phone || '').trim();
+    var email = String(input.email || '').trim().toLowerCase();
+    if (name.length < 3) return fail('সঠিক নাম লিখুন (কমপক্ষে ৩ অক্ষর)।');
+    if (!validPhone(phone)) return fail('সঠিক ১১ ডিজিটের মোবাইল নম্বর দিন (01 দিয়ে শুরু)।');
+    if (!validEmail(email)) return fail('সঠিক ইমেইল ঠিকানা দিন।');
+    if (!input.passHash) return fail('পাসওয়ার্ড দিন।');
+    if (db.users.some(function (u) { return u.email === email; })) return fail('এই ইমেইল দিয়ে আগেই অ্যাকাউন্ট আছে। লগইন করুন।');
+    if (db.users.some(function (u) { return u.phone === phone; })) return fail('এই মোবাইল নম্বর দিয়ে আগেই অ্যাকাউন্ট আছে। লগইন করুন।');
+
+    var referrer = null;
+    var refCode = String(input.referralCode || '').trim().toUpperCase();
+    if (refCode) {
+      referrer = db.users.find(function (u) { return u.referralCode === refCode; }) || null;
+      if (!referrer) return fail('রেফার কোডটি সঠিক নয়। কোড ছাড়া রেজিস্ট্রেশন করতে চাইলে ঘরটি খালি রাখুন।');
+      if (referrer.email === email || referrer.phone === phone) return fail('নিজের রেফার কোড নিজে ব্যবহার করা যাবে না।');
+    }
+
+    var user = {
+      id: uid('user'), name: name, phone: phone, email: email, passHash: input.passHash,
+      referralCode: makeReferralCode(db, name), referredBy: referrer ? referrer.id : null,
+      telegramJoined: false, telegramJoinedAt: null, banned: false,
+      balance: 0, totalEarned: 0, totalWithdrawn: 0,
+      level: 1, checkinStreak: 0, lastCheckinDate: null,
+      createdAt: new Date(now || Date.now()).toISOString()
+    };
+    db.users.push(user);
+
+    // Bonus is PENDING until the new user joins Telegram and earns once.
+    var referralBonus = 0;
+    if (referrer && !referrer.banned) {
+      referralBonus = round2(db.settings.referralBonus);
+      if (referralBonus > 0) {
+        db.referrals.push({
+          id: uid('ref'), referrerId: referrer.id, referredId: user.id,
+          referredName: name, amount: referralBonus, status: 'pending', paidAt: null,
+          createdAt: new Date(now || Date.now()).toISOString()
+        });
+      }
+    }
+    return ok({ user: user, referralBonus: referralBonus, referralPending: referralBonus > 0 });
+  }
+
+  function loginUser(db, input) {
+    input = input || {};
+    var idf = String(input.emailOrPhone || '').trim().toLowerCase();
+    var user = db.users.find(function (u) { return u.email === idf || u.phone === idf; });
+    if (!user || user.passHash !== input.passHash) return fail('ইমেইল/নম্বর বা পাসওয়ার্ড ভুল। আবার চেষ্টা করুন।');
+    if (user.banned) return fail('আপনার অ্যাকাউন্টটি বন্ধ করা হয়েছে। সাপোর্টে যোগাযোগ করুন।');
+    return ok({ user: user });
+  }
+
+  function confirmTelegram(db, userId, now) {
+    var user = findUser(db, userId);
+    if (!user) return fail('ইউজার পাওয়া যায়নি।');
+    user.telegramJoined = true;
+    user.telegramJoinedAt = new Date(now || Date.now()).toISOString();
+    maybePayReferral(db, user, now);
+    return ok({ user: user });
+  }
+
+  function guardEarn(db, userId) {
+    var user = findUser(db, userId);
+    if (!user) return { error: 'ইউজার পাওয়া যায়নি।' };
+    if (user.banned) return { error: 'আপনার অ্যাকাউন্টটি বন্ধ করা হয়েছে।' };
+    if (!user.telegramJoined) return { error: 'আগে টেলিগ্রাম চ্যানেলে জয়েন করুন, তারপর আয় শুরু করতে পারবেন।' };
+    return { user: user };
+  }
+
+  function claimsToday(db, userId, kind, now) {
+    var today = dhakaDate(now);
+    return db.claims.filter(function (c) {
+      return c.userId === userId && c.kind === kind && c.dateDhaka === today;
+    });
+  }
+  function addClaim(db, userId, kind, refId, amount, now) {
+    var claim = {
+      id: uid('claim'), userId: userId, kind: kind, refId: refId || null,
+      amount: round2(amount), dateDhaka: dhakaDate(now),
+      createdAt: new Date(now || Date.now()).toISOString()
+    };
+    db.claims.push(claim);
+    return claim;
+  }
+
+  function answerQuiz(db, userId, questionId, optionIndex, now) {
+    var g = guardEarn(db, userId); if (g.error) return fail(g.error);
+    var q = db.quizQuestions.find(function (x) { return x.id === questionId && x.active; });
+    if (!q) return fail('প্রশ্নটি পাওয়া যায়নি।');
+    var today = claimsToday(db, userId, 'quiz', now);
+    if (today.some(function (c) { return c.refId === questionId; })) return fail('এই প্রশ্নের উত্তর আজ আগেই দিয়েছেন।');
+    if (today.length >= db.settings.quizDailyLimit) return fail('আজকের কুইজের লিমিট শেষ। আগামীকাল আবার চেষ্টা করুন।');
+    var correct = Number(optionIndex) === q.answer;
+    var reward = correct ? round2(db.settings.quizReward) : 0;
+    addClaim(db, userId, 'quiz', questionId, reward, now);
+    if (reward > 0) addLedger(db, g.user, 'quiz', reward, 'কুইজ — সঠিক উত্তর', now);
+    maybePayReferral(db, g.user, now);
+    return ok({ correct: correct, reward: reward, correctOption: q.answer, balance: g.user.balance });
+  }
+
+  var TASK_LISTS = { ad: 'adTasks', youtube: 'ytTasks', social: 'socialTasks', video: 'videoTasks' };
+  var TASK_LABELS = { ad: 'অ্যাড দেখা — ', youtube: 'ইউটিউব টাস্ক — ', social: 'সোশ্যাল টাস্ক — ', video: 'ভিডিও দেখা — ' };
+
+  function claimTimedTask(db, userId, kind, taskId, startedAt, now) {
+    var g = guardEarn(db, userId); if (g.error) return fail(g.error);
+    var list = db[TASK_LISTS[kind]] || [];
+    var task = list.find(function (t) { return t.id === taskId && t.active; });
+    if (!task) return fail('টাস্কটি পাওয়া যায়নি বা বন্ধ আছে।');
+    var elapsed = (new Date(now || Date.now()).getTime() - new Date(startedAt).getTime()) / 1000;
+    if (!startedAt || isNaN(elapsed) || elapsed < task.seconds) {
+      return fail('আগে পুরো সময়টা অপেক্ষা করুন, তারপর ক্লেইম করুন।');
+    }
+    var today = claimsToday(db, userId, kind, now);
+    var todayThis = today.filter(function (c) { return c.refId === taskId; });
+    if (kind === 'ad') {
+      if (todayThis.length) return fail('এই অ্যাডের পুরস্কার আজ আগেই নিয়েছেন।');
+      if (today.length >= db.settings.adDailyLimit) return fail('আজকের অ্যাড দেখার লিমিট শেষ।');
+    } else if (kind === 'youtube') {
+      if (db.claims.some(function (c) { return c.userId === userId && c.kind === 'youtube' && c.refId === taskId; })) {
+        return fail('এই চ্যানেলের পুরস্কার আগেই নিয়েছেন।');
+      }
+    } else if (kind === 'social') {
+      if (task.repeatMode === 'once') {
+        if (db.claims.some(function (c) { return c.userId === userId && c.kind === 'social' && c.refId === taskId; })) {
+          return fail('এই টাস্কের পুরস্কার আগেই নিয়েছেন।');
+        }
+      } else if (todayThis.length) return fail('এই টাস্কের পুরস্কার আজ আগেই নিয়েছেন।');
+    } else if (kind === 'video') {
+      var limit = Math.max(1, Math.floor(task.dailyLimit) || 1);
+      if (todayThis.length >= limit) return fail('এই ভিডিওর আজকের লিমিট শেষ।');
+    }
+    var reward = round2(task.reward);
+    if (!(reward > 0)) return fail('টাস্কের পুরস্কার সঠিক নয়।');
+    addClaim(db, userId, kind, taskId, reward, now);
+    addLedger(db, g.user, kind, reward, TASK_LABELS[kind] + task.title, now);
+    maybePayReferral(db, g.user, now);
+    return ok({ reward: reward, balance: g.user.balance });
+  }
+
+  function spin(db, userId, randValue, now) {
+    var g = guardEarn(db, userId); if (g.error) return fail(g.error);
+    var today = claimsToday(db, userId, 'spin', now);
+    if (today.length >= db.settings.spinDailyLimit) return fail('আজকের স্পিনের লিমিট শেষ। আগামীকাল আবার চেষ্টা করুন।');
+    var totalWeight = SPIN_SEGMENTS.reduce(function (s, x) { return s + x.weight; }, 0);
+    var r = (typeof randValue === 'number' ? randValue : Math.random()) * totalWeight;
+    var idx = 0;
+    for (var i = 0; i < SPIN_SEGMENTS.length; i++) {
+      if (r < SPIN_SEGMENTS[i].weight) { idx = i; break; }
+      r -= SPIN_SEGMENTS[i].weight;
+      idx = i;
+    }
+    var prize = SPIN_SEGMENTS[idx].prize;
+    addClaim(db, userId, 'spin', null, prize, now);
+    if (prize > 0) addLedger(db, g.user, 'spin', prize, 'স্পিন পুরস্কার', now);
+    maybePayReferral(db, g.user, now);
+    return ok({ prize: prize, segmentIndex: idx, balance: g.user.balance, spinsLeft: db.settings.spinDailyLimit - today.length - 1 });
+  }
+
+  function dhakaDateOffset(now, days) {
+    var d = now ? new Date(now) : new Date();
+    return dhakaDate(new Date(d.getTime() + days * 86400000));
+  }
+
+  function checkin(db, userId, now) {
+    var g = guardEarn(db, userId); if (g.error) return fail(g.error);
+    var today = dhakaDate(now);
+    if (g.user.lastCheckinDate === today) return fail('আজকের চেক-ইন আগেই করেছেন। আগামীকাল আবার আসুন।');
+    var yesterday = dhakaDateOffset(now, -1);
+    g.user.checkinStreak = g.user.lastCheckinDate === yesterday ? (g.user.checkinStreak || 0) + 1 : 1;
+    g.user.lastCheckinDate = today;
+    var reward = round2(db.settings.checkinReward);
+    var streakBonus = g.user.checkinStreak % 7 === 0 ? round2(db.settings.checkinStreakBonus) : 0;
+    var total = round2(reward + streakBonus);
+    addClaim(db, userId, 'checkin', null, total, now);
+    if (total > 0) addLedger(db, g.user, 'checkin', total,
+      'ডেইলি চেক-ইন (টানা ' + g.user.checkinStreak + ' দিন)' + (streakBonus ? ' + ৭ দিনের বোনাস' : ''), now);
+    maybePayReferral(db, g.user, now);
+    return ok({ reward: total, streak: g.user.checkinStreak, streakBonus: streakBonus, balance: g.user.balance });
+  }
+  function checkinState(db, userId, now) {
+    var user = findUser(db, userId);
+    var today = dhakaDate(now);
+    var recent = [];
+    for (var i = 6; i >= 0; i--) {
+      var d = dhakaDateOffset(now, -i);
+      recent.push({
+        date: d, isToday: d === today,
+        done: db.claims.some(function (c) { return c.userId === userId && c.kind === 'checkin' && c.dateDhaka === d; })
+      });
+    }
+    return {
+      streak: user ? (user.checkinStreak || 0) : 0,
+      lastDate: user ? user.lastCheckinDate : null,
+      checkedToday: !!user && user.lastCheckinDate === today,
+      recentDates: recent
+    };
+  }
+
+  function missionState(db, userId, now) {
+    var s = db.settings;
+    var quizDone = claimsToday(db, userId, 'quiz', now).length;
+    var spinDone = claimsToday(db, userId, 'spin', now).length;
+    var checkinDone = claimsToday(db, userId, 'checkin', now).length > 0;
+    var claimed = claimsToday(db, userId, 'mission', now).length > 0;
+    return {
+      quizDone: quizDone, quizTarget: s.missionQuizTarget,
+      spinDone: spinDone, spinTarget: s.missionSpinTarget,
+      checkinDone: checkinDone, claimedToday: claimed, bonus: s.missionBonus,
+      complete: checkinDone && quizDone >= s.missionQuizTarget && spinDone >= s.missionSpinTarget
+    };
+  }
+  function claimMission(db, userId, now) {
+    var g = guardEarn(db, userId); if (g.error) return fail(g.error);
+    var m = missionState(db, userId, now);
+    if (m.claimedToday) return fail('আজকের মিশন বোনাস আগেই নিয়েছেন।');
+    if (!m.complete) return fail('মিশন এখনো শেষ হয়নি। চেক-ইন, কুইজ আর স্পিনের লক্ষ্য পূরণ করুন।');
+    var reward = round2(db.settings.missionBonus);
+    addClaim(db, userId, 'mission', null, reward, now);
+    if (reward > 0) addLedger(db, g.user, 'mission', reward, 'ডেইলি মিশন বোনাস', now);
+    return ok({ reward: reward, balance: g.user.balance });
+  }
+
+  function scratch(db, userId, randValue, now) {
+    var g = guardEarn(db, userId); if (g.error) return fail(g.error);
+    var today = claimsToday(db, userId, 'scratch', now);
+    if (today.length >= db.settings.scratchDailyLimit) return fail('আজকের স্ক্র্যাচ কার্ড শেষ। আগামীকাল আবার আসুন।');
+    var totalWeight = SCRATCH_PRIZES.reduce(function (s, x) { return s + x.weight; }, 0);
+    var r = (typeof randValue === 'number' ? randValue : Math.random()) * totalWeight;
+    var prize = 0;
+    for (var i = 0; i < SCRATCH_PRIZES.length; i++) {
+      if (r < SCRATCH_PRIZES[i].weight) { prize = SCRATCH_PRIZES[i].prize; break; }
+      r -= SCRATCH_PRIZES[i].weight;
+    }
+    addClaim(db, userId, 'scratch', null, prize, now);
+    if (prize > 0) addLedger(db, g.user, 'scratch', prize, 'স্ক্র্যাচ কার্ড পুরস্কার', now);
+    maybePayReferral(db, g.user, now);
+    return ok({ prize: prize, balance: g.user.balance, left: db.settings.scratchDailyLimit - today.length - 1 });
+  }
+
+  function redeemPromo(db, userId, code, now) {
+    var g = guardEarn(db, userId); if (g.error) return fail(g.error);
+    var clean = String(code || '').trim().toUpperCase();
+    if (!clean) return fail('প্রোমো কোড লিখুন।');
+    var promo = db.promoCodes.find(function (p) { return p.code === clean; });
+    if (!promo || !promo.active) return fail('প্রোমো কোডটি সঠিক নয় বা বন্ধ আছে।');
+    if (promo.expiresAt && promo.expiresAt < dhakaDate(now)) return fail('এই প্রোমো কোডের মেয়াদ শেষ।');
+    if (db.promoRedemptions.some(function (r) { return r.promoId === promo.id && r.userId === userId; })) {
+      return fail('এই প্রোমো কোড আপনি আগেই ব্যবহার করেছেন।');
+    }
+    if (promo.maxUses > 0 && promo.usedCount >= promo.maxUses) return fail('এই প্রোমো কোডের ব্যবহারের সীমা শেষ।');
+    var amount = round2(promo.amount);
+    promo.usedCount = (promo.usedCount || 0) + 1;
+    db.promoRedemptions.push({
+      id: uid('promo'), promoId: promo.id, userId: userId, amount: amount,
+      createdAt: new Date(now || Date.now()).toISOString()
+    });
+    addLedger(db, g.user, 'promo', amount, 'প্রোমো কোড — ' + clean, now);
+    return ok({ amount: amount, balance: g.user.balance });
+  }
+
+  function submitProof(db, userId, input, now) {
+    var g = guardEarn(db, userId); if (g.error) return fail(g.error);
+    input = input || {};
+    var task = db.proofTasks.find(function (t) { return t.id === input.taskId && t.active; });
+    if (!task) return fail('টাস্কটি পাওয়া যায়নি বা বন্ধ আছে।');
+    var text = String(input.proofText || '').trim().slice(0, 1000);
+    var url = String(input.proofUrl || '').trim();
+    var image = typeof input.proofImage === 'string' && input.proofImage.indexOf('data:image/') === 0
+      ? input.proofImage : '';
+    if (image.length > 1500000) return fail('স্ক্রিনশটটি অনেক বড়। ছোট ছবি দিন অথবা লিংক দিন।');
+    if (!text && !url && !image) return fail('প্রুফ লিখুন, লিংক দিন অথবা স্ক্রিনশট যোগ করুন।');
+    if (url && !validUrl(url)) return fail('সঠিক প্রুফ লিংক দিন (https:// দিয়ে শুরু)।');
+    if (db.proofSubmissions.some(function (s) {
+      return s.taskId === task.id && s.userId === userId && s.status === 'pending';
+    })) return fail('এই টাস্কের প্রুফ যাচাইয়ের অপেক্ষায় আছে।');
+    if (db.proofSubmissions.some(function (s) {
+      return s.taskId === task.id && s.userId === userId && s.status === 'approved';
+    })) return fail('এই টাস্কের পুরস্কার আগেই পেয়েছেন।');
+    var sub = {
+      id: uid('proof'), taskId: task.id, userId: userId, proofText: text,
+      proofUrl: url, proofImage: image, status: 'pending', adminNote: '',
+      createdAt: new Date(now || Date.now()).toISOString(), processedAt: null
+    };
+    db.proofSubmissions.push(sub);
+    return ok({ submission: sub });
+  }
+  function processProof(db, submissionId, approve, note, now) {
+    var sub = db.proofSubmissions.find(function (s) { return s.id === submissionId; });
+    if (!sub) return fail('প্রুফ জমা পাওয়া যায়নি।');
+    if (sub.status !== 'pending') return fail('এই প্রুফ আগেই যাচাই করা হয়েছে।');
+    var task = db.proofTasks.find(function (t) { return t.id === sub.taskId; });
+    var user = findUser(db, sub.userId);
+    sub.status = approve ? 'approved' : 'rejected';
+    sub.adminNote = String(note || '').slice(0, 300);
+    sub.processedAt = new Date(now || Date.now()).toISOString();
+    if (approve && user && task && round2(task.reward) > 0) {
+      addLedger(db, user, 'proof', round2(task.reward), 'প্রুফ টাস্ক — ' + task.title, now);
+    }
+    return ok({ submission: sub });
+  }
+
+  function maskName(name) {
+    var first = String(name || '').trim().split(/\s+/)[0] || 'ইউজার';
+    return first + ' ***';
+  }
+  function weekStartDhaka(now) {
+    // Monday of the current Dhaka week, as YYYY-MM-DD
+    var today = dhakaDate(now);
+    var d = new Date(today + 'T00:00:00Z');
+    var dow = (d.getUTCDay() + 6) % 7; // Mon=0
+    return new Date(d.getTime() - dow * 86400000).toISOString().slice(0, 10);
+  }
+  function leaderboard(db, userId, now) {
+    var start = weekStartDhaka(now);
+    var earnMap = {}, refMap = {};
+    db.ledger.forEach(function (l) {
+      if (l.amount > 0 && EARN_TYPES[l.type] && dhakaDate(l.createdAt) >= start) {
+        earnMap[l.userId] = round2((earnMap[l.userId] || 0) + l.amount);
+      }
+    });
+    db.referrals.forEach(function (r) {
+      if (r.status === 'paid' && r.paidAt && dhakaDate(r.paidAt) >= start) {
+        refMap[r.referrerId] = (refMap[r.referrerId] || 0) + 1;
+      }
+    });
+    function board(map, key) {
+      var rows = Object.keys(map).map(function (id) {
+        var u = findUser(db, id);
+        var row = { userId: id, name: maskName(u ? u.name : '') };
+        row[key] = map[id];
+        return row;
+      }).sort(function (a, b) { return b[key] - a[key]; });
+      var myRank = null;
+      rows.forEach(function (r, i) { if (r.userId === userId) myRank = i + 1; });
+      return {
+        top: rows.slice(0, 10).map(function (r) {
+          var out = { name: r.name }; out[key] = r[key]; return out;
+        }),
+        myRank: myRank
+      };
+    }
+    var earn = board(earnMap, 'amount'), ref = board(refMap, 'count');
+    return {
+      earners: earn.top, referrers: ref.top,
+      myEarnRank: earn.myRank, myReferRank: ref.myRank, weekStart: start
+    };
+  }
+
+  function report7(db, now) {
+    var rows = [];
+    for (var i = 6; i >= 0; i--) {
+      var d = dhakaDateOffset(now, -i);
+      rows.push({
+        date: d,
+        newUsers: db.users.filter(function (u) { return dhakaDate(u.createdAt) === d; }).length,
+        earned: round2(db.ledger.filter(function (l) {
+          return l.amount > 0 && EARN_TYPES[l.type] && dhakaDate(l.createdAt) === d;
+        }).reduce(function (s, l) { return s + l.amount; }, 0)),
+        withdrawn: round2(db.withdraws.filter(function (w) {
+          return w.status === 'paid' && w.processedAt && dhakaDate(w.processedAt) === d;
+        }).reduce(function (s, w) { return s + w.amount; }, 0))
+      });
+    }
+    return rows;
+  }
+
+  function requestWithdraw(db, userId, input, now) {
+    input = input || {};
+    var user = findUser(db, userId);
+    if (!user) return fail('ইউজার পাওয়া যায়নি।');
+    if (user.banned) return fail('আপনার অ্যাকাউন্টটি বন্ধ করা হয়েছে।');
+    var method = String(input.method || '');
+    if (method !== 'bKash' && method !== 'Nagad') return fail('bKash অথবা Nagad বেছে নিন।');
+    if (!validPhone(input.number)) return fail('সঠিক ১১ ডিজিটের ' + method + ' নম্বর দিন।');
+    var amount = round2(input.amount);
+    if (!(amount > 0)) return fail('সঠিক পরিমাণ লিখুন।');
+    if (amount < db.settings.minWithdraw) return fail('সর্বনিম্ন উইথড্র ' + db.settings.minWithdraw + ' টাকা।');
+    if (amount > user.balance) return fail('ব্যালেন্সে এত টাকা নেই। আপনার ব্যালেন্স ' + user.balance + ' টাকা।');
+    var w = {
+      id: uid('wd'), userId: userId, method: method, number: String(input.number).trim(),
+      amount: amount, status: 'pending', note: '',
+      createdAt: new Date(now || Date.now()).toISOString(), processedAt: null
+    };
+    db.withdraws.push(w);
+    addLedger(db, user, 'withdraw_request', -amount, 'উইথড্র রিকোয়েস্ট — ' + method + ' ' + w.number, now);
+    return ok({ withdraw: w, balance: user.balance });
+  }
+
+  function processWithdraw(db, withdrawId, approve, note, now) {
+    var w = db.withdraws.find(function (x) { return x.id === withdrawId; });
+    if (!w) return fail('উইথড্র রিকোয়েস্ট পাওয়া যায়নি।');
+    if (w.status !== 'pending') return fail('এই রিকোয়েস্ট আগেই প্রসেস করা হয়েছে।');
+    var user = findUser(db, w.userId);
+    w.status = approve ? 'paid' : 'rejected';
+    w.note = String(note || '');
+    w.processedAt = new Date(now || Date.now()).toISOString();
+    if (user) {
+      if (approve) user.totalWithdrawn = round2(user.totalWithdrawn + w.amount);
+      else addLedger(db, user, 'withdraw_refund', w.amount, 'উইথড্র বাতিল — টাকা ফেরত', now);
+    }
+    return ok({ withdraw: w });
+  }
+
+  function adminAdjust(db, userId, amount, reason, now) {
+    var user = findUser(db, userId);
+    if (!user) return fail('ইউজার পাওয়া যায়নি।');
+    amount = round2(amount);
+    if (amount === 0 || isNaN(amount)) return fail('শূন্য ছাড়া পরিমাণ লিখুন।');
+    if (user.balance + amount < 0) return fail('ব্যালেন্স শূন্যের নিচে যাবে — এত টাকা কাটা যাবে না।');
+    addLedger(db, user, 'admin_adjust', amount, 'অ্যাডমিন অ্যাডজাস্ট' + (reason ? ' — ' + reason : ''), now);
+    return ok({ user: user });
+  }
+
+  function setBanned(db, userId, banned) {
+    var user = findUser(db, userId);
+    if (!user) return fail('ইউজার পাওয়া যায়নি।');
+    user.banned = !!banned;
+    return ok({ user: user });
+  }
+
+  var NUMERIC_SETTINGS = ['referralBonus', 'quizReward', 'quizDailyLimit', 'adDailyLimit',
+    'spinDailyLimit', 'minWithdraw', 'checkinReward', 'checkinStreakBonus',
+    'missionBonus', 'missionQuizTarget', 'missionSpinTarget', 'scratchDailyLimit', 'levelBonus'];
+  function updateSettings(db, patch) {
+    patch = patch || {};
+    for (var i = 0; i < NUMERIC_SETTINGS.length; i++) {
+      var k = NUMERIC_SETTINGS[i];
+      if (patch[k] !== undefined) {
+        var v = Number(patch[k]);
+        if (isNaN(v) || v < 0) return fail(k + ' এর মান সঠিক নয়।');
+        db.settings[k] = /Limit|Target/.test(k) ? Math.floor(v) : round2(v);
+      }
+    }
+    if (patch.telegramUrl !== undefined) {
+      if (!validUrl(patch.telegramUrl)) return fail('সঠিক টেলিগ্রাম লিংক দিন।');
+      db.settings.telegramUrl = String(patch.telegramUrl).trim();
+    }
+    if (patch.notice !== undefined) db.settings.notice = String(patch.notice).slice(0, 500);
+    if (patch.supportWhatsapp !== undefined) {
+      db.settings.supportWhatsapp = String(patch.supportWhatsapp).trim().slice(0, 200);
+    }
+    if (patch.supportTelegram !== undefined) {
+      var st = String(patch.supportTelegram).trim();
+      if (st && !validUrl(st)) return fail('সঠিক সাপোর্ট টেলিগ্রাম লিংক দিন।');
+      db.settings.supportTelegram = st;
+    }
+    if (patch.adminPasswordHash) db.settings.adminPasswordHash = patch.adminPasswordHash;
+    return ok({ settings: db.settings });
+  }
+
+  function upsertQuiz(db, input) {
+    input = input || {};
+    var options = (input.options || []).map(function (o) { return String(o || '').trim(); });
+    if (!String(input.question || '').trim()) return fail('প্রশ্ন লিখুন।');
+    if (options.length !== 4 || options.some(function (o) { return !o; })) return fail('৪টি অপশনই লিখুন।');
+    var answer = Number(input.answer);
+    if (!(answer >= 0 && answer <= 3)) return fail('সঠিক উত্তর বেছে নিন।');
+    var existing = input.id ? db.quizQuestions.find(function (q) { return q.id === input.id; }) : null;
+    if (existing) {
+      existing.question = String(input.question).trim(); existing.options = options;
+      existing.answer = answer; existing.active = input.active !== false;
+      return ok({ question: existing });
+    }
+    var q = { id: uid('quiz'), question: String(input.question).trim(), options: options, answer: answer, active: input.active !== false };
+    db.quizQuestions.push(q);
+    return ok({ question: q });
+  }
+  function deleteQuiz(db, id) {
+    var before = db.quizQuestions.length;
+    db.quizQuestions = db.quizQuestions.filter(function (q) { return q.id !== id; });
+    return db.quizQuestions.length < before ? ok({}) : fail('প্রশ্ন পাওয়া যায়নি।');
+  }
+
+  function upsertTask(db, kind, input) {
+    input = input || {};
+    var list = kind === 'ad' ? db.adTasks : db.ytTasks;
+    if (!String(input.title || '').trim()) return fail('টাইটেল লিখুন।');
+    if (!validUrl(input.url)) return fail('সঠিক লিংক দিন (https:// দিয়ে শুরু)।');
+    var seconds = Math.floor(Number(input.seconds));
+    if (!(seconds >= 3 && seconds <= 600)) return fail('অপেক্ষার সময় ৩–৬০০ সেকেন্ডের মধ্যে দিন।');
+    var reward = round2(input.reward);
+    if (!(reward > 0)) return fail('পুরস্কারের পরিমাণ সঠিক নয়।');
+    var existing = input.id ? list.find(function (t) { return t.id === input.id; }) : null;
+    var data = { title: String(input.title).trim(), url: String(input.url).trim(), seconds: seconds, reward: reward, active: input.active !== false };
+    if (existing) { Object.assign(existing, data); return ok({ task: existing }); }
+    var task = Object.assign({ id: uid(kind) }, data);
+    list.push(task);
+    return ok({ task: task });
+  }
+  function deleteTask(db, kind, id) {
+    var key = kind === 'ad' ? 'adTasks' : 'ytTasks';
+    var before = db[key].length;
+    db[key] = db[key].filter(function (t) { return t.id !== id; });
+    return db[key].length < before ? ok({}) : fail('টাস্ক পাওয়া যায়নি।');
+  }
+
+  function upsertExtraTask(db, kind, input) {
+    input = input || {};
+    if (kind !== 'social' && kind !== 'video') return fail('টাস্কের ধরন সঠিক নয়।');
+    var list = kind === 'social' ? db.socialTasks : db.videoTasks;
+    if (!String(input.title || '').trim()) return fail('টাইটেল লিখুন।');
+    if (!validUrl(input.url)) return fail('সঠিক লিংক দিন (https:// দিয়ে শুরু)।');
+    var seconds = Math.floor(Number(input.seconds));
+    if (!(seconds >= 3 && seconds <= 600)) return fail('অপেক্ষার সময় ৩–৬০০ সেকেন্ডের মধ্যে দিন।');
+    var reward = round2(input.reward);
+    if (!(reward > 0)) return fail('পুরস্কারের পরিমাণ সঠিক নয়।');
+    var data = {
+      platform: String(input.platform || '').trim().slice(0, 40),
+      title: String(input.title).trim(), url: String(input.url).trim(),
+      seconds: seconds, reward: reward, active: input.active !== false,
+      repeatMode: input.repeatMode === 'once' ? 'once' : 'daily',
+      dailyLimit: Math.max(1, Math.floor(Number(input.dailyLimit)) || 1)
+    };
+    var existing = input.id ? list.find(function (t) { return t.id === input.id; }) : null;
+    if (existing) { Object.assign(existing, data); return ok({ task: existing }); }
+    var task = Object.assign({ id: uid(kind) }, data);
+    list.push(task);
+    return ok({ task: task });
+  }
+  function deleteExtraTask(db, kind, id) {
+    var key = kind === 'social' ? 'socialTasks' : 'videoTasks';
+    var before = db[key].length;
+    db[key] = db[key].filter(function (t) { return t.id !== id; });
+    return db[key].length < before ? ok({}) : fail('টাস্ক পাওয়া যায়নি।');
+  }
+
+  function upsertPromo(db, input) {
+    input = input || {};
+    var code = String(input.code || '').trim().toUpperCase();
+    if (!/^[A-Z0-9_-]{3,30}$/.test(code)) return fail('কোড ৩–৩০ অক্ষরের ইংরেজি/সংখ্যা দিন।');
+    var amount = round2(input.amount);
+    if (!(amount > 0)) return fail('বোনাসের পরিমাণ সঠিক নয়।');
+    var maxUses = Math.max(0, Math.floor(Number(input.maxUses)) || 0);
+    var expiresAt = input.expiresAt ? String(input.expiresAt).slice(0, 10) : null;
+    if (expiresAt && !/^\d{4}-\d{2}-\d{2}$/.test(expiresAt)) return fail('মেয়াদের তারিখ সঠিক নয়।');
+    var clash = db.promoCodes.find(function (p) { return p.code === code && p.id !== input.id; });
+    if (clash) return fail('এই কোড আগেই আছে।');
+    var existing = input.id ? db.promoCodes.find(function (p) { return p.id === input.id; }) : null;
+    var data = { code: code, amount: amount, maxUses: maxUses, expiresAt: expiresAt, active: input.active !== false };
+    if (existing) { Object.assign(existing, data); return ok({ promo: existing }); }
+    var promo = Object.assign({ id: uid('promo'), usedCount: 0, createdAt: new Date().toISOString() }, data);
+    db.promoCodes.push(promo);
+    return ok({ promo: promo });
+  }
+  function deletePromo(db, id) {
+    var before = db.promoCodes.length;
+    db.promoCodes = db.promoCodes.filter(function (p) { return p.id !== id; });
+    return db.promoCodes.length < before ? ok({}) : fail('প্রোমো কোড পাওয়া যায়নি।');
+  }
+
+  function upsertProofTask(db, input) {
+    input = input || {};
+    if (!String(input.title || '').trim()) return fail('টাইটেল লিখুন।');
+    var reward = round2(input.reward);
+    if (!(reward > 0)) return fail('পুরস্কারের পরিমাণ সঠিক নয়।');
+    var data = {
+      title: String(input.title).trim(),
+      instructions: String(input.instructions || '').trim().slice(0, 1000),
+      reward: reward, active: input.active !== false
+    };
+    var existing = input.id ? db.proofTasks.find(function (t) { return t.id === input.id; }) : null;
+    if (existing) { Object.assign(existing, data); return ok({ task: existing }); }
+    var task = Object.assign({ id: uid('proof') }, data);
+    db.proofTasks.push(task);
+    return ok({ task: task });
+  }
+  function deleteProofTask(db, id) {
+    var before = db.proofTasks.length;
+    db.proofTasks = db.proofTasks.filter(function (t) { return t.id !== id; });
+    return db.proofTasks.length < before ? ok({}) : fail('টাস্ক পাওয়া যায়নি।');
+  }
+
+  function stats(db, now) {
+    var today = dhakaDate(now);
+    return {
+      totalUsers: db.users.length,
+      totalBalance: round2(db.users.reduce(function (s, u) { return s + u.balance; }, 0)),
+      totalEarned: round2(db.users.reduce(function (s, u) { return s + u.totalEarned; }, 0)),
+      totalWithdrawn: round2(db.users.reduce(function (s, u) { return s + u.totalWithdrawn; }, 0)),
+      pendingWithdraws: db.withdraws.filter(function (w) { return w.status === 'pending'; }).length,
+      pendingAmount: round2(db.withdraws.filter(function (w) { return w.status === 'pending'; })
+        .reduce(function (s, w) { return s + w.amount; }, 0)),
+      todayClaims: db.claims.filter(function (c) { return c.dateDhaka === today; }).length,
+      todayEarned: round2(db.claims.filter(function (c) { return c.dateDhaka === today; })
+        .reduce(function (s, c) { return s + c.amount; }, 0)),
+      pendingProofs: (db.proofSubmissions || []).filter(function (s) { return s.status === 'pending'; }).length,
+      pendingReferrals: db.referrals.filter(function (r) { return r.status === 'pending'; }).length
+    };
+  }
+
+  function validateDb(db) {
+    return !!(db && (db.version === 1 || db.version === 2) &&
+      Array.isArray(db.users) && Array.isArray(db.ledger) &&
+      db.settings && Array.isArray(db.quizQuestions) && Array.isArray(db.adTasks) &&
+      Array.isArray(db.ytTasks) && Array.isArray(db.withdraws) && Array.isArray(db.claims));
+  }
+
+  return {
+    ADMIN_DEFAULT_HASH: ADMIN_DEFAULT_HASH, TELEGRAM_DEFAULT: TELEGRAM_DEFAULT,
+    SPIN_SEGMENTS: SPIN_SEGMENTS, SCRATCH_PRIZES: SCRATCH_PRIZES,
+    LEVEL_THRESHOLDS: LEVEL_THRESHOLDS,
+    createDb: createDb, migrateDb: migrateDb, defaultSettings: defaultSettings, dhakaDate: dhakaDate,
+    validPhone: validPhone, validEmail: validEmail, validUrl: validUrl,
+    registerUser: registerUser, loginUser: loginUser, confirmTelegram: confirmTelegram,
+    answerQuiz: answerQuiz, claimTimedTask: claimTimedTask, spin: spin,
+    checkin: checkin, checkinState: checkinState,
+    missionState: missionState, claimMission: claimMission,
+    scratch: scratch, redeemPromo: redeemPromo,
+    submitProof: submitProof, processProof: processProof,
+    leaderboard: leaderboard, maskName: maskName, report7: report7,
+    computeLevel: computeLevel, paidReferralCount: paidReferralCount,
+    requestWithdraw: requestWithdraw, processWithdraw: processWithdraw,
+    adminAdjust: adminAdjust, setBanned: setBanned, updateSettings: updateSettings,
+    upsertQuiz: upsertQuiz, deleteQuiz: deleteQuiz,
+    upsertTask: upsertTask, deleteTask: deleteTask,
+    upsertExtraTask: upsertExtraTask, deleteExtraTask: deleteExtraTask,
+    upsertPromo: upsertPromo, deletePromo: deletePromo,
+    upsertProofTask: upsertProofTask, deleteProofTask: deleteProofTask,
+    claimsToday: claimsToday, stats: stats, validateDb: validateDb, findUser: findUser, round2: round2
+  };
+});
