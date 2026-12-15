@@ -3070,15 +3070,15 @@
           '<button class="btn plain small-btn" type="button" data-action="adjust-cancel">Cancel</button></div></form>';
       }
     }
-    html += '<div class="table-scroll mt"><table class="admin-table"><thead><tr>' +
+    html += '<div class="table-scroll mt"><table class="admin-table admin-table-cards"><thead><tr>' +
       '<th>Name</th><th>Contact</th><th>Balance</th><th>Total earned</th><th>Referral code</th><th>Plan</th><th>Daily limit</th><th>Status</th><th>Action</th>' +
       '</tr></thead><tbody>' +
       users.map(function (u) {
-        return '<tr><td><b>' + esc(u.name) + '</b><br><span class="small muted">' + fmtDate(u.createdAt) + '</span></td>' +
-          '<td>' + esc(u.phone) + '<br><span class="small muted">' + esc(u.email) + '</span></td>' +
-          '<td><b>' + money(u.balance) + '</b></td><td>' + money(u.totalEarned) + '</td>' +
-          '<td>' + esc(u.referralCode) + '</td>' +
-          '<td>' + (u.plan && u.plan !== 'free' && u.planExpiresAt && new Date(u.planExpiresAt) > new Date()
+        return '<tr><td data-label="Name"><b>' + esc(u.name) + '</b><br><span class="small muted">' + fmtDate(u.createdAt) + '</span></td>' +
+          '<td data-label="Contact">' + esc(u.phone) + '<br><span class="small muted">' + esc(u.email) + '</span></td>' +
+          '<td data-label="Balance"><b>' + money(u.balance) + '</b></td><td data-label="Total earned">' + money(u.totalEarned) + '</td>' +
+          '<td data-label="Referral code">' + esc(u.referralCode) + '</td>' +
+          '<td data-label="Plan">' + (u.plan && u.plan !== 'free' && u.planExpiresAt && new Date(u.planExpiresAt) > new Date()
             ? planChip(u.plan) + '<br><span class="small muted">' +
               fmtDate(u.planExpiresAt) + '</span>'
             : '<span class="badge">Free</span>') +
@@ -3088,7 +3088,7 @@
             return '<option value="' + d.id + '"' + (u.plan === d.id ? ' selected' : '') + '>' + d.name + '</option>';
           }).join('') + '</select>' +
           '<button class="btn plain small-btn" data-action="plan-set" data-id="' + u.id + '">Set</button></div></td>' +
-          '<td><b>' + money(userDailyCap(u)) + '/day</b>' +
+          '<td data-label="Daily limit"><b>' + money(userDailyCap(u)) + '/day</b>' +
           (u.dailyCapOverride != null && Number(u.dailyCapOverride) > 0
             ? '<br><span class="badge gold">Custom</span>' : '') +
           '<div class="row" style="margin-top:6px">' +
@@ -3098,11 +3098,11 @@
           '<button class="btn plain small-btn" data-action="cap-set" data-id="' + u.id + '">Set</button>' +
           '<button class="btn plain small-btn" data-action="cap-reset" data-id="' + u.id + '">Reset</button>' +
           '</div></td>' +
-          '<td>' + (u.banned ? '<span class="badge red">Banned</span>' : '<span class="badge green">Active</span>') +
+          '<td data-label="Status">' + (u.banned ? '<span class="badge red">Banned</span>' : '<span class="badge green">Active</span>') +
           (u.telegramJoined ? '' : '<br><span class="badge gold">Telegram pending</span>') +
           (u.sameNetwork ? '<br><span class="badge red">Same network</span>' : '') +
           (u.sameDevice ? '<br><span class="badge red">Same device</span>' : '') + '</td>' +
-          '<td><div class="row">' +
+          '<td data-label="Action"><div class="row">' +
           '<button class="btn plain small-btn" data-action="adjust-open" data-id="' + u.id + '">Balance</button>' +
           '<button class="btn ' + (u.banned ? 'plain' : 'danger') + ' small-btn" data-action="ban-toggle" data-id="' + u.id + '" data-banned="' + (u.banned ? '1' : '0') + '">' +
           (u.banned ? 'Unban' : 'Ban') + '</button>' +
@@ -3612,11 +3612,11 @@
     }).join('');
     return '<div class="card"><h3>Report for the last 7 days</h3>' + svg +
       '<div class="legend">' + legend + '</div>' +
-      '<div class="table-scroll mt"><table class="admin-table"><thead><tr>' +
+      '<div class="table-scroll mt"><table class="admin-table admin-table-cards"><thead><tr>' +
       '<th>Date</th><th>New users</th><th>Rewards paid</th><th>Payments</th></tr></thead><tbody>' +
       rows.map(function (r) {
-        return '<tr><td>' + esc(r.date) + '</td><td>' + r.newUsers + '</td><td>' +
-          money(r.earned) + '</td><td>' + money(r.withdrawn) + '</td></tr>';
+        return '<tr><td data-label="Date">' + esc(r.date) + '</td><td data-label="New users">' + r.newUsers + '</td><td data-label="Rewards paid">' +
+          money(r.earned) + '</td><td data-label="Payments">' + money(r.withdrawn) + '</td></tr>';
       }).join('') + '</tbody></table></div></div>' +
       '<div class="card"><h3>CSV download</h3>' +
       '<p class="muted small">Download files that can be opened in Excel or Google Sheets.</p>' +
@@ -3773,11 +3773,11 @@
   }
   function adminLedger() {
     var html = '<div class="card"><h3>Recent ledger</h3><div class="table-scroll">' +
-      '<table class="admin-table"><thead><tr><th>User</th><th>Type</th><th>Amount</th><th>Note</th><th>Time</th></tr></thead><tbody>' +
+      '<table class="admin-table admin-table-cards"><thead><tr><th>User</th><th>Type</th><th>Amount</th><th>Note</th><th>Time</th></tr></thead><tbody>' +
       S.admin.ledger.map(function (l) {
-        return '<tr><td>' + esc(l.userName || '') + '</td><td>' + esc(LEDGER_LABELS[l.type] || l.type) + '</td>' +
-          '<td class="' + (l.amount >= 0 ? 'amount-plus' : 'amount-minus') + '">' + (l.amount >= 0 ? '+' : '−') +
-          money(Math.abs(l.amount)).replace('৳ ', '৳') + '</td><td>' + esc(l.note || '') + '</td><td>' + fmtDate(l.createdAt) + '</td></tr>';
+        return '<tr><td data-label="User">' + esc(l.userName || '') + '</td><td data-label="Type">' + esc(LEDGER_LABELS[l.type] || l.type) + '</td>' +
+          '<td data-label="Amount" class="' + (l.amount >= 0 ? 'amount-plus' : 'amount-minus') + '">' + (l.amount >= 0 ? '+' : '−') +
+          money(Math.abs(l.amount)).replace('৳ ', '৳') + '</td><td data-label="Note">' + esc(l.note || '') + '</td><td data-label="Time">' + fmtDate(l.createdAt) + '</td></tr>';
       }).join('') + '</tbody></table></div>' +
       (S.admin.ledger.length ? '' : '<div class="empty">No transactions.</div>') + '</div>';
     if (!SUPABASE_MODE) {
