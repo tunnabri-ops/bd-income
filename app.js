@@ -239,6 +239,7 @@
       totalWithdrawn: u.totalWithdrawn, isAdmin: !!u.isAdmin, createdAt: u.createdAt,
       level: u.level || 1, checkinStreak: u.checkinStreak || 0,
       plan: u.plan || 'free', planExpiresAt: u.planExpiresAt || null,
+      dailyCapOverride: u.dailyCapOverride == null ? null : u.dailyCapOverride,
       telegramVerifyCode: u.telegramVerifyCode || '',
       dateOfBirth: u.dateOfBirth || null
     };
@@ -1240,6 +1241,21 @@
       '</div><button class="btn gold small-btn" data-action="go" data-view="plans">' +
       (cur ? 'View plans' : 'Get a plan') + '</button></div></div>';
   }
+  // Daily earning limit for a plan id (base cap x plan multiplier;
+  // base default 100: Free 100, Plus 150, Pro 200, Premium 250,
+  // Ultra 300). 0 = no cap.
+  function planDailyCap(planId) {
+    var base = S.settings.dailyEarningCap == null ? 100
+      : Number(S.settings.dailyEarningCap);
+    if (!(base > 0)) return 0;
+    var mult = { free: 1, plus: 1.5, pro: 2, premium: 2.5, ultra: 3 }[planId] || 1;
+    return Math.round(base * mult * 100) / 100;
+  }
+  function planCapText(planId) {
+    var cap = planDailyCap(planId);
+    return cap > 0 ? 'Daily earning limit <b>' + money(cap) + '/day</b>'
+      : 'No daily earning limit';
+  }
   function plansView() {
     var s = S.settings;
     var cur = currentPlan();
@@ -1248,7 +1264,9 @@
     var html = '<h2 style="margin:2px 2px 12px">Plans</h2>' +
       '<div class="card"><p class="muted" style="margin:0">With an active plan, every earning task gets an ' +
       '<b>extra bonus</b> added separately to your balance, and your daily task limits grow ' +
-      '(Plus x1.5, Pro x2, Premium x2.5, Ultra x3; quizzes ' + quizDailyLimitForPlan('free') +
+      '(Plus x1.5, Pro x2, Premium x2.5, Ultra x3; daily earning limit ' +
+      money(planDailyCap('free')) + '/day on Free, up to ' +
+      money(planDailyCap('ultra')) + '/day on Ultra; quizzes ' + quizDailyLimitForPlan('free') +
       ' free up to ' + quizDailyLimitForPlan('ultra') + ' on Ultra). Duration <b>' + plural(days, 'day') + '</b>.' +
       '<br><b>' + currentPlanText() + '</b>' +
       (cur ? '' : ' — upgrade below for a bonus on every earning.') + '</p>' +
@@ -1266,7 +1284,7 @@
       '<span class="plan-price-suffix">/forever</span></div>' +
       '<p class="small muted" style="margin:4px 0 12px">No extra bonus<br>' +
       '<b>' + plural(quizDailyLimitForPlan('free'), 'quiz') +
-      '</b> a day • daily task limits <b>x1</b></p>' +
+      '</b> a day • daily task limits <b>x1</b><br>' + planCapText('free') + '</p>' +
       '<button class="btn plain block" disabled>' +
       (!cur ? 'Current plan: Free' : 'Free plan') + '</button></div>';
     html += PLAN_DEFS.map(function (d) {
@@ -1280,7 +1298,8 @@
         '<div class="plan-price">' + money(price) + '<span class="plan-price-suffix">/' + plural(days, 'day') + '</span></div>' +
         '<p class="small muted" style="margin:4px 0 12px">Extra <b>' + bonus + '% bonus</b> on every earning<br>' +
         '<b>' + plural(quizDailyLimitForPlan(d.id), 'quiz') + '</b> a day • daily task limits <b>x' +
-        ({ plus: '1.5', pro: '2', premium: '2.5', ultra: '3' }[d.id] || '1') + '</b></p>' +
+        ({ plus: '1.5', pro: '2', premium: '2.5', ultra: '3' }[d.id] || '1') + '</b><br>' +
+        planCapText(d.id) + '</p>' +
         '<button class="btn plan-buy-btn ' + (selectedPlan === d.id ? 'plain' : '') + ' block" data-action="plan-select" data-plan="' + d.id + '"' +
         (pending ? ' disabled' : '') + '>' +
         (isCurrent ? 'Extend ' + d.name : 'Get ' + d.name) + '</button></div>';
@@ -1370,7 +1389,8 @@
     return '<div class="card"><div class="row"><span class="ic">' + ICONS.target + '</span>' +
       '<div class="grow"><h3 style="margin:0">Today\'s earnings</h3>' +
       '<div class="small muted">' + money(earned) + ' / ' + money(cap) +
-      (earned >= cap ? ' — today limit reached, you can earn again tomorrow' : '') +
+      ' daily limit' +
+      (earned >= cap ? ' — limit reached, you can earn again tomorrow' : '') +
       '</div></div></div>' +
       '<div class="progress" style="margin-top:10px"><div style="width:' + pct + '%"></div></div></div>';
   }
@@ -2952,6 +2972,16 @@
       (orders.length ? orders.map(row).join('')
         : '<div class="empty"><div class="big">No plan orders</div></div>') + '</div>';
   }
+  // A user's effective daily earning limit: admin override when
+  // set, else the plan-scaled cap (Free 100 ... Ultra 300).
+  function userDailyCap(u) {
+    if (u.dailyCapOverride != null && Number(u.dailyCapOverride) > 0) {
+      return Number(u.dailyCapOverride);
+    }
+    var active = u.plan && u.plan !== 'free' && u.planExpiresAt &&
+      new Date(u.planExpiresAt) > new Date();
+    return planDailyCap(active ? u.plan : 'free');
+  }
   function adminUsers() {
     var q = adminUserSearch.toLowerCase();
     var users = S.admin.users.filter(function (u) {
@@ -2973,7 +3003,7 @@
       }
     }
     html += '<div class="table-scroll mt"><table class="admin-table"><thead><tr>' +
-      '<th>Name</th><th>Contact</th><th>Balance</th><th>Total earned</th><th>Referral code</th><th>Plan</th><th>Status</th><th>Action</th>' +
+      '<th>Name</th><th>Contact</th><th>Balance</th><th>Total earned</th><th>Referral code</th><th>Plan</th><th>Daily limit</th><th>Status</th><th>Action</th>' +
       '</tr></thead><tbody>' +
       users.map(function (u) {
         return '<tr><td><b>' + esc(u.name) + '</b><br><span class="small muted">' + fmtDate(u.createdAt) + '</span></td>' +
@@ -2990,6 +3020,16 @@
             return '<option value="' + d.id + '"' + (u.plan === d.id ? ' selected' : '') + '>' + d.name + '</option>';
           }).join('') + '</select>' +
           '<button class="btn plain small-btn" data-action="plan-set" data-id="' + u.id + '">Set</button></div></td>' +
+          '<td><b>' + money(userDailyCap(u)) + '/day</b>' +
+          (u.dailyCapOverride != null && Number(u.dailyCapOverride) > 0
+            ? '<br><span class="badge gold">Custom</span>' : '') +
+          '<div class="row" style="margin-top:6px">' +
+          '<input type="number" id="capSet-' + u.id + '" min="0" max="100000" step="any" ' +
+          'placeholder="e.g. 500" style="width:90px" value="' +
+          (u.dailyCapOverride != null ? u.dailyCapOverride : '') + '">' +
+          '<button class="btn plain small-btn" data-action="cap-set" data-id="' + u.id + '">Set</button>' +
+          '<button class="btn plain small-btn" data-action="cap-reset" data-id="' + u.id + '">Reset</button>' +
+          '</div></td>' +
           '<td>' + (u.banned ? '<span class="badge red">Banned</span>' : '<span class="badge green">Active</span>') +
           (u.telegramJoined ? '' : '<br><span class="badge gold">Telegram pending</span>') +
           (u.sameNetwork ? '<br><span class="badge red">Same network</span>' : '') + '</td>' +
@@ -3537,7 +3577,7 @@
         ' step="' + (step || 'any') + '" required></label>';
     }
     return '<div class="card admin-settings"><h3>App settings</h3>' +
-      '<p class="muted small">Daily task limits and the daily earning cap below are the Free-plan (base) values — plan users get more: Plus x1.5, Pro x2, Premium x2.5, Ultra x3 (rounded up). Quiz has its own per-plan limits.</p>' +
+      '<p class="muted small">Daily task limits and the daily earning cap below are the Free-plan (base) values — plan users get more: Plus x1.5, Pro x2, Premium x2.5, Ultra x3 (rounded up). Quiz has its own per-plan limits. The daily earning cap includes plan/campaign bonus (base 100 = Free 100, Plus 150, Pro 200, Premium 250, Ultra 300 TK/day).</p>' +
       '<form data-form="settings">' +
       '<details class="admin-settings-section" open>' +
       '<summary>Rewards, limits, contests and plan prices</summary>' +
@@ -4606,6 +4646,20 @@
         { p_user_id: el.getAttribute('data-id'), p_plan: planVal },
         function () { return C.adminSetPlan(db, el.getAttribute('data-id'), planVal); },
         'Plan updated.');
+    }
+    else if (action === 'cap-set' || action === 'cap-reset') {
+      var capUserId = el.getAttribute('data-id');
+      var capInput = document.getElementById('capSet-' + capUserId);
+      var capVal = action === 'cap-reset' ? null
+        : (capInput && capInput.value !== '' ? Number(capInput.value) : null);
+      if (capVal !== null && (isNaN(capVal) || capVal < 0 || capVal > 100000)) {
+        toast('Enter a daily limit between 0 and 100000, or reset it.'); return;
+      }
+      adminCall('bd_admin_set_user_cap',
+        { p_user_id: capUserId, p_cap: capVal },
+        function () { return C.adminSetUserCap(db, capUserId, capVal); },
+        capVal ? 'Daily limit set to ' + money(capVal) + '/day.'
+               : 'Daily limit reset to plan default.');
     }
     else if (action === 'csv') downloadCsv(el.getAttribute('data-kind'));
     else if (action === 'promo-edit') { editingPromoId = el.getAttribute('data-id'); render(); window.scrollTo(0, 0); }

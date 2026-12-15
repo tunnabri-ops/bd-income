@@ -620,6 +620,7 @@
       if (u.lastCheckinDate === undefined) u.lastCheckinDate = null;
       if (!u.plan) u.plan = 'free';
       if (u.planExpiresAt === undefined) u.planExpiresAt = null;
+      if (u.dailyCapOverride === undefined) u.dailyCapOverride = null;
       if (u.signupIpHash === undefined) u.signupIpHash = null;
       if (u.dateOfBirth === undefined) u.dateOfBirth = null;
       if (u.birthdayLastGrantedYear === undefined) u.birthdayLastGrantedYear = null;
@@ -744,16 +745,20 @@
   // separate 'plan' ledger entry (stacks with campaign; neither the
   // campaign nor the plan bonus earns commission or further bonus).
   var PLAN_TYPES = COMMISSION_TYPES;
-  // Daily earning cap counts only task earnings. Bonuses (plan,
-  // campaign, commission, referral, contest, lucky draw, level) and
-  // admin adjustments do not count toward it.
+  // Daily earning cap counts task earnings INCLUDING the plan and
+  // campaign bonus paid on them, so a user's total task income for
+  // the day never passes the cap. The cap itself scales with the
+  // plan (base dailyEarningCap, default 100: Free 100, Plus 150,
+  // Pro 200, Premium 250, Ultra 300). Referral bonus, commission,
+  // contest/lucky-draw/refcontest prizes, level, welcome, birthday
+  // and admin adjustments are not task options and stay exempt.
   var CAP_TYPES = {
     quiz: 1, ad: 1, youtube: 1, social: 1, video: 1, spin: 1,
     scratch: 1, mystery: 1, checkin: 1, mission: 1, math: 1,
     hourly: 1, memory: 1, proof: 1, promo: 1,
     visit: 1, article: 1, share: 1,
     captcha: 1, word: 1, truefalse: 1, picture: 1, typing: 1,
-    search: 1, puzzle: 1, poll: 1
+    search: 1, puzzle: 1, poll: 1, campaign: 1, plan: 1
   };
   // Minimum spacing between earning claims (anti-bot clicking).
   // Check-in, hourly, mission and promo are exempt.
@@ -794,6 +799,16 @@
       return 'You have reached today\'s earning limit. You can earn again tomorrow.';
     }
     return null;
+  }
+  // Plan/campaign bonus counts toward the daily cap: trim it to
+  // the room left today so base + bonuses never pass the cap
+  // (the base earning itself is hard-checked by capError). Cap 0
+  // = unlimited, bonus paid in full.
+  function capTrimmedBonus(db, user, bonus, now) {
+    var cap = effectiveEarningCap(db, user.id, now);
+    if (!(cap > 0)) return bonus;
+    var room = round2(cap - earnedToday(db, user.id, now));
+    return Math.max(0, Math.min(bonus, room));
   }
   function cooldownError(db, userId, now) {
     var secs = Math.max(0, Math.floor(Number(db.settings.taskCooldownSeconds)) || 0);
@@ -857,7 +872,9 @@
   // Daily task limits scale with the active plan: free x1,
   // plus x1.5, pro x2, premium x2.5, ultra x3 (rounded up).
   // Admin settings hold the free (base) values. The daily earning
-  // cap scales the same way (ultra: 100 x3 = 300). Quiz has its own
+  // cap scales the same way (base 100: Free 100, Plus 150, Pro 200,
+  // Premium 250, Ultra 300) and includes plan/campaign bonus. Quiz
+  // has its own
   // per-plan settings (10/15/20/25/30) and is not multiplied.
   var PLAN_LIMIT_MULTIPLIERS = {
     free: 1, plus: 1.5, pro: 2, premium: 2.5, ultra: 3
@@ -875,11 +892,31 @@
     return Math.ceil(base * planLimitMultiplier(plan));
   }
   function effectiveEarningCap(db, userId, now) {
+    var user = userId ? findUser(db, userId) : null;
+    // Admin per-user override wins over the plan-scaled cap.
+    var override = user ? round2(user.dailyCapOverride) : 0;
+    if (override > 0) return override;
     var cap = round2(db.settings.dailyEarningCap);
     if (!(cap > 0)) return 0;
-    var user = userId ? findUser(db, userId) : null;
     var plan = user ? activePlan(db, user, now) : null;
     return round2(cap * planLimitMultiplier(plan));
+  }
+  // Admin: set a user's custom daily earning limit (TK/day).
+  // null / '' / 0 resets to the plan default. Valid range
+  // 0..100000.
+  function adminSetUserCap(db, userId, cap) {
+    var user = findUser(db, userId);
+    if (!user) return fail('User not found.');
+    if (cap === null || cap === undefined || cap === '') {
+      user.dailyCapOverride = null;
+      return ok({ user: user, dailyCapOverride: null });
+    }
+    var v = round2(cap);
+    if (isNaN(v) || v < 0 || v > 100000) {
+      return fail('Enter a daily limit between 0 and 100000, or reset it.');
+    }
+    user.dailyCapOverride = v > 0 ? v : null;
+    return ok({ user: user, dailyCapOverride: user.dailyCapOverride });
   }
   // Effective limits snapshot for state/UI left-counts.
   function effectiveDailyLimits(db, userId, now) {
@@ -1162,7 +1199,8 @@
     if (amount > 0 && CAMPAIGN_TYPES[type] && db.settings.campaignEnabled) {
       var campPct = Math.min(100, Math.max(0,
         Number(db.settings.campaignBonusPercent) || 0));
-      var campBonus = round2(amount * campPct / 100);
+      var campBonus = capTrimmedBonus(db, user,
+        round2(amount * campPct / 100), now);
       if (campBonus >= 0.01) {
         addLedger(db, user, 'campaign', campBonus,
           'Campaign bonus' + (db.settings.campaignTitle
@@ -1172,7 +1210,8 @@
     if (amount > 0 && PLAN_TYPES[type]) {
       var plan = activePlan(db, user, now);
       if (plan && plan.bonusPercent > 0) {
-        var planBonus = round2(amount * plan.bonusPercent / 100);
+        var planBonus = capTrimmedBonus(db, user,
+          round2(amount * plan.bonusPercent / 100), now);
         if (planBonus >= 0.01) {
           addLedger(db, user, 'plan', planBonus,
             plan.name + ' plan bonus', now);
@@ -1224,7 +1263,7 @@
       telegramJoined: false, telegramJoinedAt: null, banned: false,
       balance: 0, totalEarned: 0, totalWithdrawn: 0,
       level: 1, checkinStreak: 0, lastCheckinDate: null,
-      plan: 'free', planExpiresAt: null,
+      plan: 'free', planExpiresAt: null, dailyCapOverride: null,
       dateOfBirth: null, birthdayLastGrantedYear: null, welcomeGrantedAt: null,
       signupIpHash: input.signupIpHash ? String(input.signupIpHash) : null,
       createdAt: new Date(now || Date.now()).toISOString()
@@ -3600,7 +3639,7 @@
     effectiveDailyLimits: effectiveDailyLimits,
     effectiveEarningCap: effectiveEarningCap,
     requestPlan: requestPlan, processPlanOrder: processPlanOrder,
-    adminSetPlan: adminSetPlan,
+    adminSetPlan: adminSetPlan, adminSetUserCap: adminSetUserCap,
     adminAdjust: adminAdjust, setBanned: setBanned, updateSettings: updateSettings,
     upsertQuiz: upsertQuiz, deleteQuiz: deleteQuiz,
     upsertTask: upsertTask, deleteTask: deleteTask,
