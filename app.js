@@ -70,6 +70,71 @@
       return Array.from(new Uint8Array(buf)).map(function (b) { return b.toString(16).padStart(2, '0'); }).join('');
     });
   }
+
+  /* Device fingerprint for fake-referral protection: a SHA-256
+     hash of stable device signals + a persistent random device id.
+     Only the hash ever leaves the phone — no raw fingerprint is
+     stored or sent. Any failure = null (fail open, registration
+     is never blocked; shared family phones keep working). */
+  var deviceHashPromise = null;
+  function deviceHash() {
+    if (deviceHashPromise) return deviceHashPromise;
+    deviceHashPromise = (function () {
+      try {
+        var deviceId = '';
+        try {
+          deviceId = localStorage.getItem('bd_income_device_id') || '';
+          if (!deviceId) {
+            deviceId = (window.crypto && crypto.randomUUID)
+              ? crypto.randomUUID()
+              : Array.from(crypto.getRandomValues(new Uint8Array(16)))
+                  .map(function (b) { return b.toString(16).padStart(2, '0'); }).join('');
+            localStorage.setItem('bd_income_device_id', deviceId);
+          }
+        } catch (e) { deviceId = ''; }
+        var canvasPart = '';
+        try {
+          var cv = document.createElement('canvas');
+          cv.width = 220; cv.height = 40;
+          var ctx = cv.getContext('2d');
+          ctx.textBaseline = 'top';
+          ctx.font = '14px Arial';
+          ctx.fillStyle = '#006A4E';
+          ctx.fillText('BD INCOME device check 12345', 2, 2);
+          ctx.fillStyle = 'rgba(200,30,30,0.7)';
+          ctx.fillRect(10, 22, 60, 10);
+          canvasPart = cv.toDataURL();
+        } catch (e) { canvasPart = ''; }
+        var webglPart = '';
+        try {
+          var gl = document.createElement('canvas').getContext('webgl');
+          if (gl) {
+            var ext = gl.getExtension('WEBGL_debug_renderer_info');
+            webglPart = ext
+              ? String(gl.getParameter(ext.UNMASKED_VENDOR_WEBGL)) + '|' +
+                String(gl.getParameter(ext.UNMASKED_RENDERER_WEBGL))
+              : String(gl.getParameter(gl.VERSION));
+          }
+        } catch (e) { webglPart = ''; }
+        var parts = [
+          deviceId, canvasPart, webglPart,
+          screen.width + 'x' + screen.height + 'x' + screen.colorDepth,
+          String(window.devicePixelRatio || 1),
+          (Intl.DateTimeFormat().resolvedOptions().timeZone || ''),
+          navigator.language || '',
+          (navigator.languages || []).join(','),
+          String(navigator.hardwareConcurrency || ''),
+          navigator.platform || '',
+          String(navigator.maxTouchPoints || 0)
+        ];
+        if (!window.crypto || !crypto.subtle) return Promise.resolve(null);
+        return sha256(parts.join('|')).catch(function () { return null; });
+      } catch (e) {
+        return Promise.resolve(null);
+      }
+    })();
+    return deviceHashPromise;
+  }
   var toastTimer = null;
   var inFlight = {};
   function guard(key) {
@@ -326,6 +391,9 @@
           return Object.assign(publicUser(u), {
             sameNetwork: db.referrals.some(function (r) {
               return r.referredId === u.id && r.sameNetwork;
+            }),
+            sameDevice: db.referrals.some(function (r) {
+              return r.referredId === u.id && r.sameDevice;
             })
           });
         }).slice().reverse(),
@@ -3032,7 +3100,8 @@
           '</div></td>' +
           '<td>' + (u.banned ? '<span class="badge red">Banned</span>' : '<span class="badge green">Active</span>') +
           (u.telegramJoined ? '' : '<br><span class="badge gold">Telegram pending</span>') +
-          (u.sameNetwork ? '<br><span class="badge red">Same network</span>' : '') + '</td>' +
+          (u.sameNetwork ? '<br><span class="badge red">Same network</span>' : '') +
+          (u.sameDevice ? '<br><span class="badge red">Same device</span>' : '') + '</td>' +
           '<td><div class="row">' +
           '<button class="btn plain small-btn" data-action="adjust-open" data-id="' + u.id + '">Balance</button>' +
           '<button class="btn ' + (u.banned ? 'plain' : 'danger') + ' small-btn" data-action="ban-toggle" data-id="' + u.id + '" data-banned="' + (u.banned ? '1' : '0') + '">' +
@@ -4976,9 +5045,10 @@
         password: get('password'), referralCode: get('referralCode').toUpperCase() };
       if (input.password.length < 6) { authError = 'Enter a password of at least 6 characters.'; done(); render(); return; }
       if (SUPABASE_MODE) {
+        deviceHash().then(function (dHash) {
         localStorage.setItem(PENDING_KEY, JSON.stringify({
           name: input.name, phone: input.phone,
-          referralCode: input.referralCode }));
+          referralCode: input.referralCode, deviceHash: dHash }));
         sbFetch('/auth/v1/signup', { method: 'POST', headers: sbHeaders(false),
           body: JSON.stringify({ email: input.email, password: input.password }) })
           .then(function (data) {
@@ -4991,10 +5061,13 @@
             authError = ''; done(); render();
           })
           .catch(function (e) { authError = e.message; done(); render(); });
+        });
       } else {
-        sha256(input.password).then(function (hash) {
+        Promise.all([sha256(input.password), deviceHash()]).then(function (vals) {
+          var hash = vals[0];
           var res = C.registerUser(db, { name: input.name, phone: input.phone, email: input.email,
-            passHash: hash, referralCode: input.referralCode });
+            passHash: hash, referralCode: input.referralCode,
+            signupDeviceHash: vals[1] });
           done();
           if (!res.ok) { authError = res.error; render(); return; }
           saveLocalDb();
@@ -5475,9 +5548,12 @@
       return refreshAndRender();
     };
     if (!pending) return after();
-    return sbRpc('bd_register_profile', {
-      p_name: pending.name, p_phone: pending.phone,
-      p_referral_code: pending.referralCode || null
+    return deviceHash().then(function (dHash) {
+      return sbRpc('bd_register_profile', {
+        p_name: pending.name, p_phone: pending.phone,
+        p_referral_code: pending.referralCode || null,
+        p_device_hash: pending.deviceHash || dHash || null
+      });
     }).then(after).catch(function (e) {
       // Profile may already exist (returning user) — only surface real errors.
       if (/already|exists/i.test(e.message)) return after();

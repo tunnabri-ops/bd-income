@@ -622,6 +622,7 @@
       if (u.planExpiresAt === undefined) u.planExpiresAt = null;
       if (u.dailyCapOverride === undefined) u.dailyCapOverride = null;
       if (u.signupIpHash === undefined) u.signupIpHash = null;
+      if (u.signupDeviceHash === undefined) u.signupDeviceHash = null;
       if (u.dateOfBirth === undefined) u.dateOfBirth = null;
       if (u.birthdayLastGrantedYear === undefined) u.birthdayLastGrantedYear = null;
       if (u.welcomeGrantedAt === undefined) u.welcomeGrantedAt = null;
@@ -675,6 +676,7 @@
     db.referrals.forEach(function (r) {
       if (!r.status) { r.status = 'paid'; r.paidAt = r.createdAt; }
       if (r.sameNetwork === undefined) r.sameNetwork = false;
+      if (r.sameDevice === undefined) r.sameDevice = false;
     });
     if (!db.pushConfig || typeof db.pushConfig !== 'object') {
       db.pushConfig = { publicKey: '' };
@@ -1025,8 +1027,14 @@
       return c.userId === user.id && FIRST_EARN_KINDS[c.kind];
     });
     if (!earned) return;
-    if (pending.sameNetwork) return; // stays pending, never paid
     var referrer = findUser(db, pending.referrerId);
+    // Re-check at release time, not only at signup: same IP or same
+    // device as the referrer = fake-referral protection, never paid.
+    if (referrer && user.signupIpHash && referrer.signupIpHash &&
+        user.signupIpHash === referrer.signupIpHash) pending.sameNetwork = true;
+    if (referrer && user.signupDeviceHash && referrer.signupDeviceHash &&
+        user.signupDeviceHash === referrer.signupDeviceHash) pending.sameDevice = true;
+    if (pending.sameNetwork || pending.sameDevice) return; // stays pending, never paid
     if (!referrer || referrer.banned) return; // stays pending
     pending.status = 'paid';
     pending.paidAt = new Date(now || Date.now()).toISOString();
@@ -1176,7 +1184,9 @@
       var commission = round2(amount * pct / 100);
       var sameNet1 = !!(user.signupIpHash && referrer &&
         referrer.signupIpHash === user.signupIpHash);
-      if (referrer && !referrer.banned && !sameNet1 && commission >= 0.01) {
+      var sameDev1 = !!(user.signupDeviceHash && referrer &&
+        referrer.signupDeviceHash === user.signupDeviceHash);
+      if (referrer && !referrer.banned && !sameNet1 && !sameDev1 && commission >= 0.01) {
         addLedger(db, referrer, 'commission', commission,
           'Referral commission — ' + user.name, now, { referredId: user.id });
       }
@@ -1190,7 +1200,9 @@
         var commission2 = round2(amount * pct2 / 100);
         var sameNet2 = !!(user.signupIpHash && referrer2 &&
           referrer2.signupIpHash === user.signupIpHash);
-        if (referrer2 && !referrer2.banned && !sameNet2 && commission2 >= 0.01) {
+        var sameDev2 = !!(user.signupDeviceHash && referrer2 &&
+          referrer2.signupDeviceHash === user.signupDeviceHash);
+        if (referrer2 && !referrer2.banned && !sameNet2 && !sameDev2 && commission2 >= 0.01) {
           addLedger(db, referrer2, 'commission2', commission2,
             'Level 2 referral commission — ' + user.name, now, { referredId: user.id });
         }
@@ -1266,6 +1278,8 @@
       plan: 'free', planExpiresAt: null, dailyCapOverride: null,
       dateOfBirth: null, birthdayLastGrantedYear: null, welcomeGrantedAt: null,
       signupIpHash: input.signupIpHash ? String(input.signupIpHash) : null,
+      signupDeviceHash: /^[0-9a-f]{64}$/i.test(String(input.signupDeviceHash || ''))
+        ? String(input.signupDeviceHash).toLowerCase() : null,
       createdAt: new Date(now || Date.now()).toISOString()
     };
     db.users.push(user);
@@ -1280,6 +1294,8 @@
         paidAt: null,
         sameNetwork: !!(user.signupIpHash && referrer.signupIpHash &&
           referrer.signupIpHash === user.signupIpHash),
+        sameDevice: !!(user.signupDeviceHash && referrer.signupDeviceHash &&
+          referrer.signupDeviceHash === user.signupDeviceHash),
         createdAt: new Date(now || Date.now()).toISOString()
       });
     }
