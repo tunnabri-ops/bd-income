@@ -250,6 +250,7 @@
   var earnTab = 'quiz';       // quiz | ad | youtube | spin
   var earnMenuOpen = false;   // three-dot category menu on the Earn page
   var adminTab = 'dashboard';
+  var adminMenuOpen = false;  // "All sections" grid menu in admin panel
   var authTab = 'login';
   var authError = '', authNotice = '';
   var quizSession = null;     // {queue:[ids], index, answered, correctCount, earned, deadline, picked}
@@ -963,7 +964,7 @@
     if (topKey === lastTopbarKey && $('#topbar').innerHTML) return;
     lastTopbarKey = topKey;
     $('#topbar').innerHTML =
-      '<div class="topbar-inner">' +
+      '<div class="topbar-inner' + (isAdmin ? ' admin-topbar' : '') + '">' +
         '<a class="brand" href="#" data-action="go" data-view="home">' +
           '<img src="logo-192.png" alt="BD INCOME logo">' +
           '<span><span class="brand-name">BD <b>INCOME</b></span><br>' +
@@ -1943,7 +1944,7 @@
           '<input type="url" name="proofUrl" placeholder="https://..."></label>' +
           (SUPABASE_MODE ? '<p class="small muted">To send a screenshot, upload the image and put its link above.</p>'
             : '<label class="field">Screenshot <span class="hint">(choose an image)</span>' +
-              '<input type="file" name="proofImage" accept="image/*"></label>') +
+              '<input type="file" class="file-input" name="proofImage" accept="image/*"></label>') +
           '<button class="btn small-btn" type="submit">Submit proof</button></form>';
       }
       return '<div class="card task-card-head" style="padding-right:44px"><img class="task-logo-badge" src="logo-192.png" alt=""><div class="row"><div class="grow">' +
@@ -2927,16 +2928,37 @@
       '</div></div>' +
       (SUPABASE_MODE ? '' : '<button class="btn plain small-btn" data-action="admin-logout">Leave panel</button>') +
       '</div>';
-    html += '<div class="admin-tabs-wrap"><div class="chips admin-tabs" ' +
-      'role="tablist" aria-label="Admin sections">' + tabs.map(function (t) {
-      var badge = '';
-      if (t[0] === 'withdraws' && S.admin.stats.pendingWithdraws) badge = ' (' + S.admin.stats.pendingWithdraws + ')';
-      if (t[0] === 'proof' && S.admin.stats.pendingProofs) badge = ' (' + S.admin.stats.pendingProofs + ')';
-      if (t[0] === 'tickets' && S.admin.stats.openTickets) badge = ' (' + S.admin.stats.openTickets + ')';
-      if (t[0] === 'plans' && S.admin.stats.pendingPlanOrders) badge = ' (' + S.admin.stats.pendingPlanOrders + ')';
-      if (t[0] === 'gift' && S.admin.stats.pendingGiftOrders) badge = ' (' + S.admin.stats.pendingGiftOrders + ')';
-      return '<button class="chip' + (adminTab === t[0] ? ' active' : '') + '" data-action="admin-tab" data-tab="' + t[0] + '">' + t[1] + badge + '</button>';
-    }).join('') + '</div><span class="admin-tabs-cue" aria-hidden="true">Scroll ›</span></div>';
+    function tabBadge(t) {
+      if (t[0] === 'withdraws' && S.admin.stats.pendingWithdraws) return ' (' + S.admin.stats.pendingWithdraws + ')';
+      if (t[0] === 'proof' && S.admin.stats.pendingProofs) return ' (' + S.admin.stats.pendingProofs + ')';
+      if (t[0] === 'tickets' && S.admin.stats.openTickets) return ' (' + S.admin.stats.openTickets + ')';
+      if (t[0] === 'plans' && S.admin.stats.pendingPlanOrders) return ' (' + S.admin.stats.pendingPlanOrders + ')';
+      if (t[0] === 'gift' && S.admin.stats.pendingGiftOrders) return ' (' + S.admin.stats.pendingGiftOrders + ')';
+      return '';
+    }
+    html += '<div class="admin-tabs-wrap"><div class="admin-tabs-bar">' +
+      '<div class="chips admin-tabs" role="tablist" aria-label="Admin sections">' +
+      tabs.map(function (t) {
+        return '<button class="chip' + (adminTab === t[0] ? ' active' : '') +
+          '" role="tab" aria-selected="' + (adminTab === t[0] ? 'true' : 'false') +
+          '" data-action="admin-tab" data-tab="' + t[0] + '">' + t[1] + tabBadge(t) + '</button>';
+      }).join('') + '</div>' +
+      '<button class="admin-sections-btn" data-action="admin-menu" aria-haspopup="menu" ' +
+      'aria-expanded="' + (adminMenuOpen ? 'true' : 'false') + '" ' +
+      'aria-label="All admin sections" title="All sections">' +
+      '<span class="admin-sections-grid" aria-hidden="true">' +
+      '<i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>' +
+      '<span class="admin-sections-label">All sections</span></button></div>' +
+      (adminMenuOpen
+        ? '<div class="admin-sections-menu" role="menu" aria-label="All admin sections">' +
+          tabs.map(function (t) {
+            return '<button class="admin-sections-item' + (adminTab === t[0] ? ' active' : '') +
+              '" role="menuitem" data-action="admin-tab" data-tab="' + t[0] + '">' +
+              '<span>' + t[1] + tabBadge(t) + '</span>' +
+              (adminTab === t[0] ? '<span class="admin-sections-check">' + ICONS.check + '</span>' : '') +
+              '</button>';
+          }).join('') + '</div>'
+        : '') + '</div>';
     if (adminTab === 'dashboard') html += adminDashboard();
     else if (adminTab === 'withdraws') html += adminWithdraws();
     else if (adminTab === 'users') html += adminUsers();
@@ -3088,7 +3110,7 @@
             return '<option value="' + d.id + '"' + (u.plan === d.id ? ' selected' : '') + '>' + d.name + '</option>';
           }).join('') + '</select>' +
           '<button class="btn plain small-btn" data-action="plan-set" data-id="' + u.id + '">Set</button></div></td>' +
-          '<td data-label="Daily limit"><b>' + money(userDailyCap(u)) + '/day</b>' +
+          '<td data-label="Daily limit"><b class="cap-value">' + money(userDailyCap(u)) + '/day</b>' +
           (u.dailyCapOverride != null && Number(u.dailyCapOverride) > 0
             ? '<br><span class="badge gold">Custom</span>' : '') +
           '<div class="row" style="margin-top:6px">' +
@@ -3412,7 +3434,7 @@
       '</div></form></div>';
     html += '<div class="card"><h3>All promo codes (' + promos.length + ')</h3>' +
       (promos.length ? promos.map(function (p) {
-        return '<div class="list-row"><div class="grow"><div class="title">' + esc(p.code) + ' — ' + money(p.amount) + '</div>' +
+        return '<div class="list-row promo-row"><div class="grow"><div class="title">' + esc(p.code) + ' — ' + money(p.amount) + '</div>' +
           '<div class="small muted">Used ' + (p.usedCount || 0) + (p.maxUses ? ' / ' + p.maxUses : ' times (unlimited)') +
           (p.expiresAt ? ' • Expires ' + esc(String(p.expiresAt).slice(0, 10)) : '') +
           (p.active ? '' : ' • Off') + '</div></div>' +
@@ -3549,7 +3571,7 @@
       '</div>';
     if (ld.draws && ld.draws.length) {
       html += '<div class="card"><h3>Previous draws</h3>' + ld.draws.map(function (d) {
-        return '<div class="list-row"><div class="grow"><div class="title">' +
+        return '<div class="list-row lucky-row"><div class="grow"><div class="title">' +
           esc(d.userName || '') + '</div><div class="small muted">Week ' +
           esc(d.weekStart) + ' • ' + d.tickets + '/' + plural(d.totalTickets, 'ticket') + ' • ' +
           fmtDate(d.createdAt) + '</div></div><b>' + money(d.amount) + '</b></div>';
@@ -3585,7 +3607,7 @@
     rows.forEach(function (r) {
       maxVal = Math.max(maxVal, r.newUsers, r.earned, r.withdrawn);
     });
-    var W = 640, H = 220, pad = 34, groupW = (W - pad * 2) / Math.max(1, rows.length);
+    var W = 640, H = 244, pad = 34, groupW = (W - pad * 2) / Math.max(1, rows.length);
     var barW = Math.min(16, groupW / 4);
     var series = [
       ['newUsers', '#1F9D74', 'New users'],
@@ -3593,18 +3615,24 @@
       ['withdrawn', '#B03A2E', 'Payments (৳)']
     ];
     var svg = '<svg viewBox="0 0 ' + W + ' ' + H + '" class="report-chart" role="img" aria-label="Report chart for the last 7 days">';
-    svg += '<line x1="' + pad + '" y1="' + (H - 28) + '" x2="' + (W - pad) + '" y2="' + (H - 28) + '" style="stroke:var(--line)"/>';
+    svg += '<line x1="' + pad + '" y1="' + (H - 52) + '" x2="' + (W - pad) + '" y2="' + (H - 52) + '" style="stroke:var(--line)"/>';
     rows.forEach(function (r, i) {
       var gx = pad + i * groupW + groupW / 2;
       series.forEach(function (s, j) {
         var v = Number(r[s[0]]) || 0;
-        var h = Math.round((v / maxVal) * (H - 70));
+        var h = Math.round((v / maxVal) * (H - 94));
         var x = gx + (j - 1) * (barW + 3) - barW / 2;
-        svg += '<rect x="' + x + '" y="' + (H - 28 - h) + '" width="' + barW + '" height="' + h +
+        svg += '<rect x="' + x + '" y="' + (H - 52 - h) + '" width="' + barW + '" height="' + h +
           '" rx="3" fill="' + s[1] + '"><title>' + r.date + ' • ' + s[2] + ': ' + v + '</title></rect>';
       });
-      svg += '<text x="' + gx + '" y="' + (H - 10) + '" text-anchor="middle" font-size="11" style="fill:var(--muted)">' +
-        esc(String(r.date).slice(5)) + '</text>';
+      // Phone-width chart: thin the date labels (every 2nd day)
+      // and angle them so they never collide.
+      if (i % 2 === 0 || i === rows.length - 1) {
+        svg += '<text class="report-date-label" x="' + gx + '" y="' + (H - 38) +
+          '" text-anchor="end" font-size="10.5" transform="rotate(-35 ' + gx + ' ' +
+          (H - 38) + ')" style="fill:var(--muted)">' +
+          esc(String(r.date).slice(5)) + '</text>';
+      }
     });
     svg += '</svg>';
     var legend = series.map(function (s) {
@@ -3767,7 +3795,7 @@
       (SUPABASE_MODE ? '' :
         '<label class="field">New admin password <span class="hint">(leave blank if you do not want to change it)</span>' +
         '<input type="password" name="newAdminPassword" autocomplete="new-password" placeholder="••••••••"></label>') +
-      '</details><button class="btn admin-save-btn" type="submit">Save settings</button></form>' +
+      '</details><div class="admin-save-bar"><button class="btn admin-save-btn" type="submit">Save settings</button></div></form>' +
       '<p class="small muted mt">Database mode: <b>' + (SUPABASE_MODE ? 'Supabase connected' : 'Local preview') + '</b>' +
       (SUPABASE_MODE ? '' : ' — to go live for everyone, put the Supabase URL and anon key in config.js (see README-BN.md).') + '</p></div>';
   }
@@ -3812,6 +3840,14 @@
     startCountdownTicker();
   }
   function bindAdminExtras() {
+    // Keep the active admin tab visible in the scroll row without
+    // moving the page itself.
+    var tabRow = document.querySelector('.admin-tabs');
+    var activeChip = tabRow && tabRow.querySelector('.chip.active');
+    if (tabRow && activeChip) {
+      tabRow.scrollLeft = Math.max(0, activeChip.offsetLeft -
+        (tabRow.clientWidth - activeChip.offsetWidth) / 2);
+    }
     var search = $('#userSearch');
     if (search) search.addEventListener('input', function () {
       adminUserSearch = search.value;
@@ -4545,6 +4581,9 @@
       if (earnMenuOpen && !ev.target.closest('.earn-bar-wrap')) {
         earnMenuOpen = false; render();
       }
+      if (adminMenuOpen && !ev.target.closest('.admin-tabs-wrap')) {
+        adminMenuOpen = false; render();
+      }
       return;
     }
     var action = el.getAttribute('data-action');
@@ -4968,7 +5007,8 @@
     }
     else if (action === 'copy') copyText(el.getAttribute('data-text'));
     else if (action === 'reload') refreshAndRender();
-    else if (action === 'admin-tab') { adminTab = el.getAttribute('data-tab'); render(); window.scrollTo(0, 0); }
+    else if (action === 'admin-menu') { adminMenuOpen = !adminMenuOpen; render(); }
+    else if (action === 'admin-tab') { adminTab = el.getAttribute('data-tab'); adminMenuOpen = false; render(); window.scrollTo(0, 0); }
     else if (action === 'admin-logout') { sessionStorage.removeItem('bd_admin'); refreshAndRender(); }
     else if (action === 'adjust-open') { adminAdjustUserId = el.getAttribute('data-id'); render(); }
     else if (action === 'adjust-cancel') { adminAdjustUserId = null; render(); }
@@ -5513,6 +5553,10 @@
   });
 
   document.addEventListener('scroll', function (ev) {
+    if (ev.target === document) {
+      document.body.classList.toggle('scrolled',
+        (window.scrollY || document.documentElement.scrollTop || 0) > 40);
+    }
     var t = ev.target;
     if (t && t.classList && t.classList.contains('earn-menu')) {
       var wrap = t.parentElement;
@@ -5529,6 +5573,7 @@
   });
   document.addEventListener('keydown', function (ev) {
     if (ev.key === 'Escape' && earnMenuOpen) { earnMenuOpen = false; render(); }
+    if (ev.key === 'Escape' && adminMenuOpen) { adminMenuOpen = false; render(); }
   });
   document.addEventListener('change', function (ev) {
     if (ev.target && ev.target.id === 'wdMethod') {

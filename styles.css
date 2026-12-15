@@ -1070,3 +1070,140 @@ html[data-theme="dark"] .plan-card.plan-current{background:var(--green-soft)}
   .admin-panel .stat-card .n{font-size:16.5px}
   .admin-panel table.admin-table-cards td::before{flex-basis:38%}
 }
+
+/* ---------- v20: admin phone fixes from live inspection ---------- */
+/* Tab bar: scroll row + "All sections" grid button. No visible
+   scrollbar, no clipped Scroll hint. */
+.admin-tabs-bar{display:flex; align-items:stretch; gap:8px; min-width:0}
+.admin-tabs-bar .admin-tabs{flex:1 1 auto; min-width:0; margin-bottom:0;
+  padding:2px 2px 6px; scrollbar-width:none; -ms-overflow-style:none}
+.admin-tabs-bar .admin-tabs::-webkit-scrollbar{display:none; width:0; height:0}
+.admin-tabs-cue{display:none}
+.admin-sections-btn{
+  flex:0 0 auto; display:inline-flex; align-items:center; gap:7px;
+  min-height:44px; padding:8px 12px; border-radius:999px;
+  background:var(--card); color:var(--green-ink);
+  border:1px solid var(--green-border); font-size:13.5px; font-weight:700;
+}
+.admin-sections-btn:hover{background:var(--green-soft)}
+.admin-sections-grid{display:grid; grid-template-columns:repeat(3,4px);
+  gap:2.5px; flex:0 0 auto}
+.admin-sections-grid i{width:4px; height:4px; border-radius:1px;
+  background:currentColor; display:block}
+.admin-sections-menu{
+  display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:6px;
+  margin-top:8px; padding:8px; background:var(--card);
+  border:1px solid var(--line); border-radius:12px;
+  box-shadow:0 10px 28px rgba(0,0,0,.14); max-height:min(70vh,560px);
+  overflow-y:auto; -webkit-overflow-scrolling:touch;
+}
+.admin-sections-item{
+  display:flex; align-items:center; justify-content:space-between; gap:6px;
+  min-height:44px; padding:8px 10px; text-align:left; border-radius:9px;
+  background:var(--surface-2); color:var(--ink);
+  border:1px solid var(--line-soft); font-size:13.5px; font-weight:600;
+  line-height:1.3; overflow-wrap:break-word; min-width:0;
+}
+.admin-sections-item.active{background:var(--green-soft);
+  border-color:var(--green-border); color:var(--green-ink)}
+.admin-sections-check{display:inline-flex; flex:0 0 auto; color:var(--green-ink)}
+.admin-sections-check svg{width:16px; height:16px; stroke:currentColor; fill:none}
+/* Daily-limit value never breaks mid-word (৳100/day) */
+.cap-value{white-space:nowrap; overflow-wrap:normal; word-break:normal}
+/* Proof screenshot file input: styled picker button */
+input[type=file].file-input{padding:8px 10px; font-size:14px}
+input[type=file].file-input::file-selector-button{
+  font-family:inherit; font-size:14px; font-weight:700; cursor:pointer;
+  background:var(--green); color:#fff; border:1px solid var(--green);
+  border-radius:8px; padding:9px 14px; margin-right:10px; min-height:40px;
+}
+input[type=file].file-input::file-selector-button:hover{background:var(--green-dark)}
+/* Header shrinks once the page is scrolled */
+.topbar-inner{transition:padding .15s ease}
+.brand img{transition:width .15s ease, height .15s ease}
+body.scrolled .topbar-inner{padding-top:4px; padding-bottom:4px}
+body.scrolled .brand img{width:32px; height:32px}
+body.scrolled .brand .brand-sub{display:none}
+
+@media(max-width:700px){
+  /* smaller admin header on phone */
+  .admin-topbar{gap:7px; padding:6px 10px}
+  .admin-topbar .brand img{width:34px; height:34px; border-radius:8px}
+  .admin-topbar .brand .brand-name{font-size:17px}
+  .admin-topbar .brand .brand-sub{font-size:11px}
+  body.scrolled .admin-topbar .brand img{width:28px; height:28px}
+  .admin-head{gap:8px; margin-bottom:9px}
+  .admin-head img{width:34px; height:34px}
+  .admin-head h1{font-size:18px}
+  .admin-head .small{font-size:11.5px; line-height:1.35}
+  /* tab row: chips compact, grid button icon+short label */
+  .admin-tabs-wrap{margin-bottom:10px}
+  .admin-tabs-bar .admin-tabs{gap:6px; padding-bottom:4px}
+  .admin-sections-btn{min-height:38px; padding:7px 11px; font-size:13px}
+  /* dashboard stat labels: breathing room, no cramped wrap */
+  .admin-panel .stat-card{padding:11px 12px 10px}
+  .admin-panel .stat-card .t{margin-top:4px; line-height:1.45; letter-spacing:.1px}
+  /* promo / lucky-draw rows wrap cleanly */
+  .admin-panel .promo-row,.admin-panel .lucky-row{flex-wrap:wrap}
+  .admin-panel .promo-row .grow,.admin-panel .lucky-row .grow{
+    flex:1 1 160px; min-width:0}
+  .admin-panel .promo-row>.row,.admin-panel .lucky-row>.row{width:100%}
+  .admin-panel .promo-row>.row .btn{flex:1 1 120px; justify-content:center}
+  .admin-panel .lucky-row>b{white-space:nowrap}
+  /* settings: Save stays reachable while scrolling the long form */
+  .admin-settings form{padding-bottom:4px}
+  .admin-save-bar{
+    position:sticky; bottom:10px; z-index:20; margin-top:12px;
+    padding:8px; border-radius:13px; background:var(--card);
+    border:1px solid var(--line); box-shadow:0 8px 24px rgba(0,0,0,.16);
+  }
+  .admin-save-bar .admin-save-btn{margin:0}
+}
+@media(max-width:640px){
+  /* Ledger + Reports (and Users) tables: stacked label:value cards */
+  .admin-panel .table-scroll{overflow-x:visible}
+  .admin-panel table.admin-table-cards{
+    min-width:0; width:100%; display:block; font-size:13.5px}
+  .admin-panel table.admin-table-cards thead{display:none}
+  .admin-panel table.admin-table-cards tbody{display:block}
+  .admin-panel table.admin-table-cards tr{
+    display:block; border:1px solid var(--line); border-radius:11px;
+    padding:8px 11px; margin-bottom:10px; background:var(--surface-2)}
+  .admin-panel table.admin-table-cards td{
+    display:flex; align-items:flex-start; justify-content:space-between;
+    gap:14px; padding:6px 0; border-bottom:1px solid var(--line-soft);
+    text-align:right; overflow-wrap:anywhere; min-width:0}
+  .admin-panel table.admin-table-cards td:last-child{border-bottom:0}
+  .admin-panel table.admin-table-cards td::before{
+    content:attr(data-label); flex:0 0 32%; text-align:left;
+    color:var(--muted); font-size:12px; font-weight:700;
+    text-transform:uppercase; letter-spacing:.4px; padding-top:2px}
+  .admin-panel table.admin-table-cards td:first-child{
+    position:static; box-shadow:none; min-width:0; background:transparent}
+  /* Daily limit: label on its own line, value + controls below,
+     so "৳100/day" and the Set/Reset row get the full width */
+  .admin-panel table.admin-table-cards td[data-label="Daily limit"]{
+    flex-direction:column; align-items:stretch; text-align:left; gap:6px}
+  .admin-panel table.admin-table-cards td[data-label="Daily limit"]::before{
+    flex:none}
+  .admin-panel table.admin-table-cards td[data-label="Daily limit"] .row{
+    justify-content:flex-start; width:100%}
+  .admin-panel table.admin-table-cards td[data-label="Daily limit"] input{
+    flex:1 1 90px; max-width:none}
+  .admin-panel .report-chart{width:100%; height:auto}
+  .admin-panel .report-date-label{font-size:10.5px}
+}
+@media(max-width:560px){
+  .admin-sections-menu{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .admin-sections-label{display:none}
+  .admin-sections-btn{padding:7px 12px}
+}
+@media(max-width:420px){
+  /* paired form fields stack one per row on small phones */
+  .admin-panel .form-grid{grid-template-columns:minmax(0,1fr); gap:0}
+  .admin-panel label.field{min-width:0}
+  .admin-sections-item{font-size:13px; padding:8px 9px}
+  .admin-panel table.admin-table-cards td::before{flex-basis:36%}
+  .admin-panel table.admin-table-cards td[data-label="Daily limit"]::before{
+    flex-basis:auto}
+}
