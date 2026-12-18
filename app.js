@@ -928,7 +928,7 @@
     }
     return '<div class="card apk-card"><div class="row"><span class="ic gold-bg">' + ICONS.phone + '</span>' +
       '<div class="grow"><h3 style="margin:0">BD INCOME Android app</h3>' +
-      '<div class="small muted">Version 1.1.0 • Auto-updates • For Android phones • For Android phones</div></div>' +
+      '<div class="small muted">Version 1.1.0 • About 462 KB • Auto-updates</div></div>' +
       '<a class="btn gold" href="BD-INCOME.apk" download>' + ICONS.download + ' Download APK</a>' +
       '</div></div>';
   }
