@@ -274,7 +274,7 @@
   var editingArticleId = null, editingGiftId = null;
   var articleSession = null; // {sessionId, article, startedAt, result}
   var shareRun = null; // {startedAt, sessionId}
-  var autoGrantAttempts = {}; // one welcome/birthday auto-claim try per user/day
+  var autoGrantAttempts = {}; // one birthday auto-claim try per user/day
   var challengeSessions = {}; // kind -> {challengeId, payload..., result}
   var puzzleResult = null;
   var editingPollId = null;
@@ -336,7 +336,7 @@
           reward: a.reward, repeatMode: a.repeatMode, dailyLimit: a.dailyLimit }; }),
       giftItems: (db.giftItems || []).filter(function (x) { return x.active; }),
       giftOrders: me ? (db.giftOrders || []).filter(function (o) { return o.userId === me.id; }).slice().reverse() : [],
-      welcome: me && C.welcomeState ? C.welcomeState(db, me.id) : null,
+      welcome: null,
       birthday: me && C.birthdayState ? C.birthdayState(db, me.id) : null,
       refContest: me && C.refContestInfo ? C.refContestInfo(db, me.id) : null,
       proofSubmissions: me ? db.proofSubmissions.filter(function (s) { return s.userId === me.id; }).slice().reverse() : [],
@@ -668,21 +668,12 @@
       });
     };
     return loadState().then(function () {
-      // Auto-grant on first state load / after the final welcome
-      // step (including a 0-TK spin or scratch). The server checks
+      // Auto-grant birthday bonus on first state load. The server checks
       // eligibility again; attempts are capped once per user/day so
       // a server error can never cause a refresh loop.
       if (!S.user) return null;
       var today = C.dhakaDate();
       var jobs = [];
-      if (S.welcome && S.welcome.complete && S.welcome.eligible &&
-          !S.welcome.granted) {
-        var wKey = S.user.id + ':welcome:' + today;
-        if (!autoGrantAttempts[wKey]) {
-          autoGrantAttempts[wKey] = true;
-          jobs.push(sbRpc('bd_claim_welcome', {}).catch(function () { return null; }));
-        }
-      }
       if (S.birthday && S.birthday.isBirthday &&
           !S.birthday.grantedThisYear) {
         var bKey = S.user.id + ':birthday:' + today;
@@ -1181,7 +1172,7 @@
     return '<div class="card"><div class="row"><span class="ic gold-bg">' + ICONS.trophy + '</span>' +
       '<div class="grow"><h3 style="margin:0">Weekly leaderboard</h3>' +
       '<div class="small muted">Monday to Sunday • Top earners count task earnings only ' +
-      '(welcome, birthday and admin adjustments are not counted)</div></div></div>' +
+      '(birthday and admin adjustments are not counted)</div></div></div>' +
       '<div class="lb-grid"><div><h4>Top earners</h4>' + rows(lb.earners, 'amount', '') +
       (lb.myEarnRank && lb.myEarnRank > 10 ? '<p class="small muted">Your rank: ' + lb.myEarnRank + '</p>' : '') +
       '</div><div><h4>Top referrers</h4>' + rows(lb.referrers, 'count', 'person') +
@@ -1327,7 +1318,7 @@
       '<div class="grow"><h3 style="margin:0">Buy a plan to continue earning</h3>' +
       '<div class="small muted">Your first payment is done. Buy any plan ' +
       '(Plus to Pro Ultra XD) to unlock earning tasks again. ' +
-      'Wallet, referral and support still work.</div></div>' +
+      'Wallet, support and unlimited referral (bonus + commission, plan or no plan) still work.</div></div>' +
       '<button class="btn gold small-btn" data-action="go" data-view="plans">View plans</button>' +
       '</div></div>';
   }
@@ -1532,7 +1523,6 @@
         '<div><div class="n">' + plural(S.referrals.length, 'person') + '</div><div class="t">Referred</div></div>' +
       '</div></div>';
     html += telegramCard();
-    html += welcomeCard();
     html += birthdayCard();
     html += capLine();
     html += planLockCard();
@@ -2215,26 +2205,7 @@
   }
 
 
-  /* ---------- v9: welcome / birthday / referral contest cards ---------- */
-  function welcomeCard() {
-    var w = S.welcome;
-    if (!w || !w.show) return '';
-    var rows = w.steps.map(function (st) {
-      return '<div class="list-row"><span class="ic' + (st.done ? '' : ' gold-bg') + '">' +
-        (st.done ? ICONS.check : ICONS.clock) + '</span>' +
-        '<div class="grow"><div class="title">' + esc(st.label) + '</div></div>' +
-        (st.done ? '<span class="badge green">Done</span>'
-                 : '<span class="badge gold">Pending</span>') + '</div>';
-    }).join('');
-    return '<div class="card" style="position:relative;padding-right:44px">' +
-      '<img class="card-logo-badge" src="logo-192.png" alt="">' +
-      '<div class="row"><span class="ic gold-bg">' + ICONS.gift + '</span>' +
-      '<div class="grow"><h3 style="margin:0">Welcome bonus ' + money(w.bonus) + '</h3>' +
-      '<div class="small muted">Finish all ' + plural(w.totalSteps, 'task') + ' within ' +
-      plural(w.days, 'day') + ' of joining (' + plural(w.daysLeft, 'day') + ' left) and the bonus ' +
-      'is added automatically. Progress: <b>' + w.doneCount + '/' + w.totalSteps +
-      '</b></div></div></div>' + rows + '</div>';
-  }
+  /* ---------- birthday / referral contest cards ---------- */
   function birthdayCard() {
     var b = S.birthday;
     if (!b || !b.isBirthday || b.grantedThisYear) return '';
@@ -2811,6 +2782,7 @@
       '<div class="copy-row"><input type="text" readonly value="' + esc(referLink()) + '" id="referLinkInput">' +
       '<button class="btn" data-action="copy" data-text="' + esc(referLink()) + '">Copy link</button></div>' +
       '<p class="small muted">Send the link to your friends — if they open an account from the link, the code will be filled in automatically.</p>' +
+      '<p class="small" style="margin:8px 0 0"><b>Unlimited referrals</b> — refer as many people as you want, with a plan or without a plan. Referral bonus and commission always work.</p>' +
       '<hr class="sep"><p style="margin:0">On top of that, you will earn <b>' +
       (s.referralCommissionPercent == null ? 5 : s.referralCommissionPercent) +
       '% commission</b> on every earning of a friend you referred.<br>Total commission earned so far <b>' +
@@ -3709,7 +3681,7 @@
       planPlusBonusPercent: [0, 200], planProBonusPercent: [0, 200],
       planPremiumBonusPercent: [0, 200], planUltraBonusPercent: [0, 200],
       planProUltraBonusPercent: [0, 200], planProUltraXdBonusPercent: [0, 200],
-      planDurationDays: [1, 3650], welcomeDays: [1, 365],
+      planDurationDays: [1, 3650],
       missionQuizTarget: [0, 50] };
     function numField(name, label, val, step) {
       var lim = FIELD_LIMITS[name] || [0, null];
@@ -3789,7 +3761,7 @@
       numField('dailyCapProUltraXd', 'Daily earning limit — Pro Ultra XD (৳/day)', s.dailyCapProUltraXd == null ? 3500 : s.dailyCapProUltraXd) +
       numField('planDurationDays', 'Plan duration (days)', s.planDurationDays == null ? 30 : s.planDurationDays, '1') +
       numField('dailyEarningCap', 'Daily earning limit — Free (৳/day) — 0 means no cap', s.dailyEarningCap == null ? 100 : s.dailyEarningCap) +
-      numField('withdrawMinAccountDays', 'Account age before withdraw (days) — 0 turns off', s.withdrawMinAccountDays == null ? 2 : s.withdrawMinAccountDays, '1') +
+      numField('withdrawMinAccountDays', 'Account age before withdraw (days) — 0 turns off', s.withdrawMinAccountDays == null ? 0 : s.withdrawMinAccountDays, '1') +
       numField('withdrawMinReferrals', 'Minimum successful referrals to withdraw — 0 turns off', s.withdrawMinReferrals == null ? 0 : s.withdrawMinReferrals, '1') +
       numField('withdrawCooldownDays', 'Gap between withdraws (days) — 0 turns off', s.withdrawCooldownDays == null ? 7 : s.withdrawCooldownDays, '1') +
       numField('taskCooldownSeconds', 'Gap between tasks (seconds) — 0 turns off', s.taskCooldownSeconds == null ? 10 : s.taskCooldownSeconds, '1') +
@@ -3797,8 +3769,6 @@
       numField('refContestPrize1', 'Referral contest 1st prize (৳)', s.refContestPrize1 == null ? 300 : s.refContestPrize1) +
       numField('refContestPrize2', 'Referral contest 2nd prize (৳)', s.refContestPrize2 == null ? 150 : s.refContestPrize2) +
       numField('refContestPrize3', 'Referral contest 3rd prize (৳)', s.refContestPrize3 == null ? 75 : s.refContestPrize3) +
-      numField('welcomeBonus', 'Welcome bonus (৳)', s.welcomeBonus == null ? 20 : s.welcomeBonus) +
-      numField('welcomeDays', 'Welcome tasks window (days)', s.welcomeDays == null ? 7 : s.welcomeDays, '1') +
       numField('shareReward', 'Daily share reward (৳)', s.shareReward == null ? 1 : s.shareReward) +
       numField('birthdayBonus', 'Birthday bonus (৳)', s.birthdayBonus == null ? 10 : s.birthdayBonus) +
       numField('captchaReward', 'Captcha task reward (৳)', s.captchaReward == null ? 0.5 : s.captchaReward) +
@@ -5283,8 +5253,6 @@
         refContestPrize1: Number(get('refContestPrize1')),
         refContestPrize2: Number(get('refContestPrize2')),
         refContestPrize3: Number(get('refContestPrize3')),
-        welcomeBonus: Number(get('welcomeBonus')),
-        welcomeDays: Number(get('welcomeDays')),
         shareReward: Number(get('shareReward')),
         birthdayBonus: Number(get('birthdayBonus')),
         captchaReward: Number(get('captchaReward')),

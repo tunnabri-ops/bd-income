@@ -518,11 +518,11 @@
       dailyCapProUltraXd: 3500,
       planDurationDays: 30, planPaymentNumber: '', planPaymentMethod: 'bKash',
       planBkashNumber: '', planNagadNumber: '',
-      dailyEarningCap: 100, withdrawMinAccountDays: 2,
+      dailyEarningCap: 100, withdrawMinAccountDays: 0,
       withdrawMinReferrals: 0, withdrawCooldownDays: 7,
       taskCooldownSeconds: 10, quizWrongLimit: 3,
       refContestPrize1: 300, refContestPrize2: 150, refContestPrize3: 75,
-      welcomeBonus: 20, welcomeDays: 7,
+      welcomeBonus: 0, welcomeDays: 7, // welcome bonus removed (v26)
       shareReward: 1, birthdayBonus: 10,
       captchaReward: 0.5, captchaDailyLimit: 10,
       wordReward: 1, wordDailyLimit: 5,
@@ -542,7 +542,7 @@
 
   function createDb() {
     return {
-      version: 10, settings: defaultSettings(), users: [], ledger: [],
+      version: 11, settings: defaultSettings(), users: [], ledger: [],
       referrals: [], claims: [], withdraws: [],
       quizQuestions: SEED_QUIZ.map(function (q, i) {
         return { id: 'quiz_' + (i + 1), question: q.question, options: q.options.slice(),
@@ -573,6 +573,12 @@
     if (oldVersion < 5 && Number(db.settings.minWithdraw) === 100) {
       db.settings.minWithdraw = 300;
     }
+    // v25: withdraw is immediate now (first 20 TK any time after
+    // earning). The old 2-day account-age default becomes 0 on
+    // upgrade; an admin who later sets a wait on purpose keeps it.
+    if (oldVersion < 11 && Number(db.settings.withdrawMinAccountDays) === 2) {
+      db.settings.withdrawMinAccountDays = 0;
+    }
     // v7: quiz daily limit is per plan now (free 10, plus 15, pro 20,
     // premium 25, ultra 30); the old single quizDailyLimit is dropped
     // and a mission quiz target above 5 is pulled back to 5 so free
@@ -595,6 +601,9 @@
     Object.keys(defaults).forEach(function (k) {
       if (db.settings[k] === undefined) db.settings[k] = defaults[k];
     });
+    // v26: welcome bonus removed by owner -- always off, even if an
+    // old stored setting still carries the old amount.
+    db.settings.welcomeBonus = 0;
     // v12: the channel username was once doubled by mistake; repair
     // that exact old value (admin-customised links are untouched).
     if (db.settings.telegramUrl ===
@@ -708,7 +717,7 @@
         db.puzzleOverrides[db.puzzleOverride.date] = db.puzzleOverride;
       }
     }
-    db.version = 10;
+    db.version = 11;
     return db;
   }
 
@@ -2533,7 +2542,7 @@
     'dailyEarningCap', 'withdrawMinAccountDays', 'withdrawMinReferrals',
     'withdrawCooldownDays', 'taskCooldownSeconds', 'quizWrongLimit',
     'refContestPrize1', 'refContestPrize2', 'refContestPrize3',
-    'welcomeBonus', 'welcomeDays', 'shareReward', 'birthdayBonus', 'tickerSpeed',
+    'shareReward', 'birthdayBonus', 'tickerSpeed',
     'captchaReward', 'captchaDailyLimit', 'wordReward', 'wordDailyLimit',
     'trueFalseReward', 'trueFalseDailyLimit', 'pictureReward',
     'pictureDailyLimit', 'typingReward', 'typingDailyLimit',
@@ -2993,7 +3002,7 @@
     return ok({ alreadyAwarded: false, awards: awards, weekStart: target });
   }
 
-  /* ---------- v9: welcome bonus checklist ---------- */
+  /* ---------- welcome bonus removed (v26): state kept for compat, never shows/grants ---------- */
   function welcomeState(db, userId, now) {
     var user = findUser(db, userId);
     if (!user) return null;
@@ -3019,25 +3028,17 @@
       steps: steps,
       doneCount: steps.filter(function (s) { return s.done; }).length,
       totalSteps: steps.length, complete: complete,
-      bonus: round2(db.settings.welcomeBonus), days: days,
+      bonus: 0, days: days,
       ageDays: ageDays, daysLeft: Math.max(0, days - ageDays),
-      eligible: !granted && ageDays < days,
+      eligible: false,
       granted: granted,
-      show: !granted && ageDays < days
+      show: false
     };
   }
   function maybeWelcome(db, user, now) {
-    if (!user || user.banned || user.welcomeGrantedAt) return false;
-    var st = welcomeState(db, user.id, now);
-    if (!st || !st.complete || !st.eligible) return false;
-    user.welcomeGrantedAt = new Date(now || Date.now()).toISOString();
-    if (st.bonus > 0) {
-      addLedger(db, user, 'welcome', st.bonus, 'Welcome bonus', now);
-      addNotification(db, user.id, 'Welcome bonus received!',
-        'You completed all welcome tasks. ' + st.bonus +
-        ' TK has been added to your balance.', 'welcome', now);
-    }
-    return true;
+    // v26: welcome bonus removed -- never grants. Historical
+    // 'welcome' ledger rows are untouched.
+    return false;
   }
 
   /* ---------- v9: birthday bonus ---------- */
@@ -3670,7 +3671,7 @@
   }
 
   function validateDb(db) {
-    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10) &&
+    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11) &&
       Array.isArray(db.users) && Array.isArray(db.ledger) &&
       db.settings && Array.isArray(db.quizQuestions) && Array.isArray(db.adTasks) &&
       Array.isArray(db.ytTasks) && Array.isArray(db.withdraws) && Array.isArray(db.claims));
