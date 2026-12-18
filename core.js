@@ -490,6 +490,7 @@
       referralBonus: 10, quizReward: 1, quizRewardMedium: 2, quizRewardHard: 3,
       quizDailyFree: 10, quizDailyPlus: 15, quizDailyPro: 20,
       quizDailyPremium: 25, quizDailyUltra: 30,
+      quizDailyProUltra: 35, quizDailyProUltraXd: 40,
       adDailyLimit: 10, spinDailyLimit: 3,
       checkinReward: 1, checkinStreakBonus: 5,
       missionBonus: 5, missionQuizTarget: 5, missionSpinTarget: 1,
@@ -508,8 +509,13 @@
       requirePlanAfterFirstWithdraw: true,
       planPlusPrice: 99, planProPrice: 199,
       planPremiumPrice: 399, planUltraPrice: 799,
+      planProUltraPrice: 999, planProUltraXdPrice: 2000,
       planPlusBonusPercent: 10, planProBonusPercent: 25,
       planPremiumBonusPercent: 50, planUltraBonusPercent: 100,
+      planProUltraBonusPercent: 150, planProUltraXdBonusPercent: 200,
+      dailyCapPlus: 150, dailyCapPro: 300, dailyCapPremium: 600,
+      dailyCapUltra: 1200, dailyCapProUltra: 1500,
+      dailyCapProUltraXd: 3500,
       planDurationDays: 30, planPaymentNumber: '', planPaymentMethod: 'bKash',
       planBkashNumber: '', planNagadNumber: '',
       dailyEarningCap: 100, withdrawMinAccountDays: 2,
@@ -644,7 +650,8 @@
       db.settings[k] = isNaN(v) || v < 0 ? defaults[k] : round2(v);
     });
     ['quizDailyFree', 'quizDailyPlus', 'quizDailyPro',
-     'quizDailyPremium', 'quizDailyUltra'].forEach(function (k) {
+     'quizDailyPremium', 'quizDailyUltra', 'quizDailyProUltra',
+     'quizDailyProUltraXd'].forEach(function (k) {
       var v = Math.floor(Number(db.settings[k]));
       db.settings[k] = isNaN(v) ? defaults[k] : Math.min(50, Math.max(1, v));
     });
@@ -758,8 +765,8 @@
   // Daily earning cap counts task earnings INCLUDING the plan and
   // campaign bonus paid on them, so a user's total task income for
   // the day never passes the cap. The cap itself scales with the
-  // plan (base dailyEarningCap, default 100: Free 100, Plus 150,
-  // Pro 200, Premium 250, Ultra 300). Referral bonus, commission,
+  // plan (Free 100, Plus 150, Pro 300, Premium 600, Ultra 1200,
+  // Pro Ultra 1500, Pro Ultra XD 3500 TK/day). Referral bonus, commission,
   // contest/lucky-draw/refcontest prizes, level, welcome, birthday
   // and admin adjustments are not task options and stay exempt.
   var CAP_TYPES = {
@@ -837,10 +844,12 @@
     return null;
   }
   var PLANS = [
-    { id: 'plus', name: 'Plus', priceKey: 'planPlusPrice', bonusKey: 'planPlusBonusPercent' },
-    { id: 'pro', name: 'Pro', priceKey: 'planProPrice', bonusKey: 'planProBonusPercent' },
-    { id: 'premium', name: 'Premium', priceKey: 'planPremiumPrice', bonusKey: 'planPremiumBonusPercent' },
-    { id: 'ultra', name: 'Ultra', priceKey: 'planUltraPrice', bonusKey: 'planUltraBonusPercent' }
+    { id: 'plus', name: 'Plus', priceKey: 'planPlusPrice', bonusKey: 'planPlusBonusPercent', capKey: 'dailyCapPlus', capDefault: 150 },
+    { id: 'pro', name: 'Pro', priceKey: 'planProPrice', bonusKey: 'planProBonusPercent', capKey: 'dailyCapPro', capDefault: 300 },
+    { id: 'premium', name: 'Premium', priceKey: 'planPremiumPrice', bonusKey: 'planPremiumBonusPercent', capKey: 'dailyCapPremium', capDefault: 600 },
+    { id: 'ultra', name: 'Ultra', priceKey: 'planUltraPrice', bonusKey: 'planUltraBonusPercent', capKey: 'dailyCapUltra', capDefault: 1200 },
+    { id: 'proultra', name: 'Pro Ultra', priceKey: 'planProUltraPrice', bonusKey: 'planProUltraBonusPercent', capKey: 'dailyCapProUltra', capDefault: 1500 },
+    { id: 'proultraxd', name: 'Pro Ultra XD', priceKey: 'planProUltraXdPrice', bonusKey: 'planProUltraXdBonusPercent', capKey: 'dailyCapProUltraXd', capDefault: 3500 }
   ];
   function planDef(planId) {
     return PLANS.find(function (x) { return x.id === planId; }) || null;
@@ -879,19 +888,28 @@
     var a = activePlan(db, user, now);
     return a ? a.id : 'free';
   }
-  // Daily task limits scale with the active plan: free x1,
-  // plus x1.5, pro x2, premium x2.5, ultra x3 (rounded up).
-  // Admin settings hold the free (base) values. The daily earning
-  // cap scales the same way (base 100: Free 100, Plus 150, Pro 200,
-  // Premium 250, Ultra 300) and includes plan/campaign bonus. Quiz
-  // has its own
-  // per-plan settings (10/15/20/25/30) and is not multiplied.
-  var PLAN_LIMIT_MULTIPLIERS = {
-    free: 1, plus: 1.5, pro: 2, premium: 2.5, ultra: 3
-  };
-  function planLimitMultiplier(plan) {
+  // Daily earning cap per plan (TK/day, admin-editable settings):
+  // Free = dailyEarningCap (default 100, 0 = no cap), Plus 150,
+  // Pro 300, Premium 600, Ultra 1200, Pro Ultra 1500,
+  // Pro Ultra XD 3500. Plan/campaign bonus counts toward the cap
+  // and is trimmed at it. Daily task-count limits scale by
+  // cap/100, capped at x3 (Free x1, Plus x1.5, Pro and above x3).
+  // Quiz has its own per-plan settings (10/15/20/25/30/35/40).
+  function planDailyCap(db, planId) {
+    var base = round2(db.settings.dailyEarningCap);
+    if (!(base > 0)) return 0;
+    var def = planDef(planId);
+    if (!def) return base;
+    var v = round2(db.settings[def.capKey]);
+    return v > 0 ? v : def.capDefault;
+  }
+  function planLimitMultiplier(plan, settings) {
     var id = typeof plan === 'string' ? plan : plan && plan.id;
-    return PLAN_LIMIT_MULTIPLIERS[id] || 1;
+    var def = planDef(id);
+    if (!def) return 1;
+    var cap = settings ? round2(settings[def.capKey]) : 0;
+    if (!(cap > 0)) cap = def.capDefault;
+    return Math.min(3, Math.max(1, cap / 100));
   }
   // Effective daily limit for a base (free) limit. `user` may be a
   // user object or null; expired plan = free.
@@ -899,17 +917,15 @@
     var base = Math.max(0, Math.floor(Number(baseLimit)) || 0);
     if (!base) return 0;
     var plan = user ? activePlan(db, user, now) : null;
-    return Math.ceil(base * planLimitMultiplier(plan));
+    return Math.ceil(base * planLimitMultiplier(plan, db.settings));
   }
   function effectiveEarningCap(db, userId, now) {
     var user = userId ? findUser(db, userId) : null;
-    // Admin per-user override wins over the plan-scaled cap.
+    // Admin per-user override wins over the plan cap.
     var override = user ? round2(user.dailyCapOverride) : 0;
     if (override > 0) return override;
-    var cap = round2(db.settings.dailyEarningCap);
-    if (!(cap > 0)) return 0;
     var plan = user ? activePlan(db, user, now) : null;
-    return round2(cap * planLimitMultiplier(plan));
+    return planDailyCap(db, plan ? plan.id : 'free');
   }
   // Admin: set a user's custom daily earning limit (TK/day).
   // null / '' / 0 resets to the plan default. Valid range
@@ -957,7 +973,7 @@
         s.pollDailyLimit == null ? 10 : s.pollDailyLimit, now),
       dailyEarningCap: effectiveEarningCap(db, userId, now),
       planLimitMultiplier: planLimitMultiplier(
-        user ? activePlan(db, user, now) : null)
+        user ? activePlan(db, user, now) : null, db.settings)
     };
   }
   function planInfo(db, userId, now) {
@@ -1419,8 +1435,10 @@
     return Math.max(0, round2(v));
   }
   var QUIZ_DAILY_KEYS = { free: 'quizDailyFree', plus: 'quizDailyPlus',
-    pro: 'quizDailyPro', premium: 'quizDailyPremium', ultra: 'quizDailyUltra' };
-  var QUIZ_DAILY_DEFAULTS = { free: 10, plus: 15, pro: 20, premium: 25, ultra: 30 };
+    pro: 'quizDailyPro', premium: 'quizDailyPremium', ultra: 'quizDailyUltra',
+    proultra: 'quizDailyProUltra', proultraxd: 'quizDailyProUltraXd' };
+  var QUIZ_DAILY_DEFAULTS = { free: 10, plus: 15, pro: 20, premium: 25,
+    ultra: 30, proultra: 35, proultraxd: 40 };
   // Daily quiz questions for this user, by active plan (expired = free).
   function quizDailyLimitForUser(db, userId, now) {
     var user = userId ? findUser(db, userId) : null;
@@ -2495,7 +2513,8 @@
 
   var NUMERIC_SETTINGS = ['referralBonus', 'quizReward', 'quizRewardMedium',
     'quizRewardHard', 'quizDailyFree', 'quizDailyPlus', 'quizDailyPro',
-    'quizDailyPremium', 'quizDailyUltra', 'adDailyLimit',
+    'quizDailyPremium', 'quizDailyUltra', 'quizDailyProUltra',
+    'quizDailyProUltraXd', 'adDailyLimit',
     'spinDailyLimit', 'minWithdraw', 'checkinReward', 'checkinStreakBonus',
     'missionBonus', 'missionQuizTarget', 'missionSpinTarget', 'scratchDailyLimit', 'levelBonus',
     'referralCommissionPercent', 'referralCommission2Percent',
@@ -2505,8 +2524,12 @@
     'mathReward', 'mathDailyLimit', 'hourlyBonus', 'hourlyDailyLimit',
     'memoryReward', 'memoryDailyLimit', 'firstWithdrawMin',
     'planPlusPrice', 'planProPrice', 'planPremiumPrice', 'planUltraPrice',
+    'planProUltraPrice', 'planProUltraXdPrice',
     'planPlusBonusPercent', 'planProBonusPercent',
-    'planPremiumBonusPercent', 'planUltraBonusPercent', 'planDurationDays',
+    'planPremiumBonusPercent', 'planUltraBonusPercent',
+    'planProUltraBonusPercent', 'planProUltraXdBonusPercent',
+    'dailyCapPlus', 'dailyCapPro', 'dailyCapPremium', 'dailyCapUltra',
+    'dailyCapProUltra', 'dailyCapProUltraXd', 'planDurationDays',
     'dailyEarningCap', 'withdrawMinAccountDays', 'withdrawMinReferrals',
     'withdrawCooldownDays', 'taskCooldownSeconds', 'quizWrongLimit',
     'refContestPrize1', 'refContestPrize2', 'refContestPrize3',
@@ -2541,7 +2564,7 @@
         if (k === 'taskCooldownSeconds' && v > 3600) {
           return fail('Task cooldown can be at most 3600 seconds.');
         }
-        if (/^quizDaily(Free|Plus|Pro|Premium|Ultra)$/.test(k) && (v < 1 || v > 50)) {
+        if (/^quizDaily(Free|Plus|Pro|Premium|Ultra|ProUltra|ProUltraXd)$/.test(k) && (v < 1 || v > 50)) {
           return fail(k + ' must be between 1 and 50.');
         }
         if ((k === 'planDurationDays' || k === 'welcomeDays') && v < 1) {
@@ -3697,7 +3720,7 @@
     planLimitMultiplier: planLimitMultiplier,
     effectiveDailyLimit: effectiveDailyLimit,
     effectiveDailyLimits: effectiveDailyLimits,
-    effectiveEarningCap: effectiveEarningCap,
+    effectiveEarningCap: effectiveEarningCap, planDailyCap: planDailyCap,
     requestPlan: requestPlan, processPlanOrder: processPlanOrder,
     adminSetPlan: adminSetPlan, adminSetUserCap: adminSetUserCap,
     adminAdjust: adminAdjust, setBanned: setBanned, updateSettings: updateSettings,
