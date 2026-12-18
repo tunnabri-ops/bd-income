@@ -505,6 +505,7 @@
       hourlyBonus: 0.5, hourlyDailyLimit: 8,
       memoryReward: 1, memoryDailyLimit: 3,
       firstWithdrawMin: 20, minWithdraw: 300,
+      requirePlanAfterFirstWithdraw: true,
       planPlusPrice: 99, planProPrice: 199,
       planPremiumPrice: 399, planUltraPrice: 799,
       planPlusBonusPercent: 10, planProBonusPercent: 25,
@@ -597,6 +598,13 @@
     db.settings.tickerEnabled = db.settings.tickerEnabled === true ||
       db.settings.tickerEnabled === 1 || db.settings.tickerEnabled === '1' ||
       db.settings.tickerEnabled === 'true';
+    db.settings.requirePlanAfterFirstWithdraw =
+      db.settings.requirePlanAfterFirstWithdraw === undefined
+        ? true
+        : (db.settings.requirePlanAfterFirstWithdraw === true ||
+           db.settings.requirePlanAfterFirstWithdraw === 1 ||
+           db.settings.requirePlanAfterFirstWithdraw === '1' ||
+           db.settings.requirePlanAfterFirstWithdraw === 'true');
     db.settings.tickerText = String(db.settings.tickerText == null
       ? defaults.tickerText : db.settings.tickerText)
       .replace(/\s+/g, ' ').trim().slice(0, 300);
@@ -1337,11 +1345,35 @@
     return ok({ user: user, alreadyJoined: wasJoined });
   }
 
+  // v21: after the first PAID withdraw, task earning needs an
+  // active plan (any plan). Admin can turn the rule off in
+  // Settings (requirePlanAfterFirstWithdraw). Passive money
+  // (referral bonus/commission, contest prizes, welcome/birthday,
+  // admin adjustments) and spending (gift shop) are not locked.
+  function hasPaidWithdraw(db, userId) {
+    return (db.withdraws || []).some(function (w) {
+      return w.userId === userId && w.status === 'paid';
+    });
+  }
+  function planRequiredLock(db, userId, now) {
+    if (!db || !userId) return false;
+    if (db.settings && db.settings.requirePlanAfterFirstWithdraw === false) {
+      return false;
+    }
+    var user = findUser(db, userId);
+    if (!user) return false;
+    if (activePlan(db, user, now)) return false;
+    return hasPaidWithdraw(db, userId);
+  }
+  var PLAN_LOCK_ERROR =
+    'Your first payment is done. Buy any plan to continue earning.';
+
   function guardEarn(db, userId, now) {
     var user = findUser(db, userId);
     if (!user) return { error: 'User not found.' };
     if (user.banned) return { error: 'Your account has been banned.' };
     if (!user.telegramJoined) return { error: 'Join the Telegram channel first, then you can start earning.' };
+    if (planRequiredLock(db, userId, now)) return { error: PLAN_LOCK_ERROR };
     var cap = effectiveEarningCap(db, userId, now);
     if (cap > 0 && earnedToday(db, userId, now) >= cap) {
       return { error: 'You have reached today\'s earning limit. You can earn again tomorrow.' };
@@ -1729,6 +1761,9 @@
     }
     if (approve && user && user.banned) {
       return fail('The user account is banned — it cannot be approved.');
+    }
+    if (approve && user && planRequiredLock(db, user.id, now)) {
+      return fail('The user must buy a plan before earning more — approve it after they buy a plan.');
     }
     if (approve && user && task) {
       var capErr = capError(db, user.id, round2(task.reward), now);
@@ -2540,6 +2575,13 @@
     }
     if (patch.campaignEnabled !== undefined) {
       clean.campaignEnabled = !!patch.campaignEnabled;
+    }
+    if (patch.requirePlanAfterFirstWithdraw !== undefined) {
+      clean.requirePlanAfterFirstWithdraw =
+        patch.requirePlanAfterFirstWithdraw === true ||
+        patch.requirePlanAfterFirstWithdraw === 1 ||
+        patch.requirePlanAfterFirstWithdraw === '1' ||
+        patch.requirePlanAfterFirstWithdraw === 'true';
     }
     if (patch.campaignTitle !== undefined) {
       clean.campaignTitle = String(patch.campaignTitle).trim().slice(0, 120);
@@ -3648,6 +3690,8 @@
     computeLevel: computeLevel, paidReferralCount: paidReferralCount,
     requestWithdraw: requestWithdraw, processWithdraw: processWithdraw,
     withdrawMinFor: withdrawMinFor, capInfo: capInfo, earnedToday: earnedToday,
+    hasPaidWithdraw: hasPaidWithdraw, planRequiredLock: planRequiredLock,
+    PLAN_LOCK_ERROR: PLAN_LOCK_ERROR,
     PLANS: PLANS, planDef: planDef, activePlan: activePlan, planInfo: planInfo,
     planPaymentNumbers: planPaymentNumbers, userPlanId: userPlanId,
     planLimitMultiplier: planLimitMultiplier,

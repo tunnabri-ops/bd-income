@@ -1207,3 +1207,9 @@ body.scrolled .brand .brand-sub{display:none}
   .admin-panel table.admin-table-cards td[data-label="Daily limit"]::before{
     flex-basis:auto}
 }
+
+/* v21: plan-required lock card (after first paid withdraw) */
+.plan-lock-card{border-color:var(--gold-border,#d9b45b);
+  box-shadow:inset 4px 0 0 var(--gold,#c9971c)}
+.plan-lock-card .plan-ic{background:var(--gold-soft,#f7ecd2)}
+.plan-lock-card .plan-ic svg{stroke:var(--gold-ink,#8a6410)}

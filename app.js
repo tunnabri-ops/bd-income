@@ -363,6 +363,7 @@
       minWithdrawForUser: me ? C.withdrawMinFor(db, me.id).minWithdrawForUser : null,
       hasWithdrawnBefore: me ? C.withdrawMinFor(db, me.id).hasWithdrawnBefore : false,
       planInfo: me ? C.planInfo(db, me.id) : null,
+      planRequiredLock: me && C.planRequiredLock ? C.planRequiredLock(db, me.id) : false,
       effectiveDailyLimits: me && C.effectiveDailyLimits ? C.effectiveDailyLimits(db, me.id) : null,
       earnedToday: me ? C.capInfo(db, me.id).earnedToday : 0,
       dailyEarningCap: me ? C.capInfo(db, me.id).dailyEarningCap : 0,
@@ -568,6 +569,7 @@
       ledger: [], withdraws: [], referrals: [], claims: [],
       commissionTotal: 0, commission2Total: 0, tickets: [], luckyDraw: null,
       minWithdrawForUser: null, hasWithdrawnBefore: false, planInfo: null,
+      planRequiredLock: false,
       effectiveDailyLimits: null, earnedToday: 0, dailyEarningCap: 0,
       hourly: null, notifications: [], unreadNotifications: 0, contest: null,
       pushPublicKey: '', pushSubscribed: false,
@@ -591,6 +593,18 @@
       state.hasWithdrawnBefore = hasWd;
       state.minWithdrawForUser = hasWd ? state.settings.minWithdraw
         : (state.settings.firstWithdrawMin == null ? 20 : state.settings.firstWithdrawMin);
+    }
+    if (state.planRequiredLock === undefined) {
+      var lockSetting = state.settings.requirePlanAfterFirstWithdraw;
+      var lockOn = !(lockSetting === false || lockSetting === 0 ||
+        lockSetting === '0' || lockSetting === 'false');
+      var lockActivePlan = state.user && state.user.plan &&
+        state.user.plan !== 'free' && state.user.planExpiresAt &&
+        new Date(state.user.planExpiresAt) > new Date();
+      state.planRequiredLock = !!(lockOn && state.user && !lockActivePlan &&
+        (state.withdraws || []).some(function (w) {
+          return w.status === 'paid';
+        }));
     }
     if (!state.planInfo && state.user) {
       var active = state.user.plan && state.user.plan !== 'free' &&
@@ -1294,6 +1308,19 @@
         ' — valid until ' + fmtDate(cur.expiresAt)
       : 'Current plan: Free';
   }
+  // v21: after the first paid withdraw, earning needs a plan.
+  function planLockCard() {
+    if (!S.planRequiredLock) return '';
+    return '<div class="card plan-lock-card" style="position:relative;padding-right:44px">' +
+      '<img class="card-logo-badge" src="logo-192.png" alt=""><div class="row">' +
+      '<span class="ic plan-ic">' + ICONS.crown + '</span>' +
+      '<div class="grow"><h3 style="margin:0">Buy a plan to continue earning</h3>' +
+      '<div class="small muted">Your first payment is done. Buy any plan ' +
+      '(Plus, Pro, Premium or Ultra) to unlock earning tasks again. ' +
+      'Wallet, referral and support still work.</div></div>' +
+      '<button class="btn gold small-btn" data-action="go" data-view="plans">View plans</button>' +
+      '</div></div>';
+  }
   function planCard() {
     var cur = currentPlan();
     var pending = S.planInfo && S.planInfo.pendingOrder;
@@ -1496,6 +1523,7 @@
     html += welcomeCard();
     html += birthdayCard();
     html += capLine();
+    html += planLockCard();
     html += planCard();
     html += checkinMissionCard();
     html += '<h3 style="margin:4px 2px 10px">Today\'s earning tasks</h3><div class="earn-grid">' +
@@ -1613,7 +1641,8 @@
     else if (earnTab === 'search') body = taskListView('search');
     else if (earnTab === 'puzzle') body = puzzleView();
     else if (earnTab === 'poll') body = pollView();
-    return '<h2 style="margin:2px 2px 12px">Earn</h2>' + capLine() + earnCategoryBar() + body;
+    return '<h2 style="margin:2px 2px 12px">Earn</h2>' + capLine() +
+      (earnTab === 'gift' ? '' : planLockCard()) + earnCategoryBar() + body;
   }
 
 
@@ -3681,6 +3710,10 @@
       '<div class="form-grid">' +
       numField('referralBonus', 'Referral bonus (৳)', s.referralBonus) +
       numField('firstWithdrawMin', 'First withdraw minimum (৳)', s.firstWithdrawMin == null ? 20 : s.firstWithdrawMin) +
+      '<label class="field">Plan required after first payment <span class="hint">(On: after a user\'s first paid withdraw, earning tasks stay locked until they buy any plan; plan expiry locks again)</span>' +
+      '<select name="requirePlanAfterFirstWithdraw">' +
+      '<option value="1"' + (s.requirePlanAfterFirstWithdraw === false || s.requirePlanAfterFirstWithdraw === 0 || s.requirePlanAfterFirstWithdraw === '0' || s.requirePlanAfterFirstWithdraw === 'false' ? '' : ' selected') + '>On — plan required</option>' +
+      '<option value="0"' + (s.requirePlanAfterFirstWithdraw === false || s.requirePlanAfterFirstWithdraw === 0 || s.requirePlanAfterFirstWithdraw === '0' || s.requirePlanAfterFirstWithdraw === 'false' ? ' selected' : '') + '>Off — free earning always</option></select></label>' +
       numField('minWithdraw', 'Minimum withdraw (৳)', s.minWithdraw) +
       numField('quizReward', 'Quiz per correct answer (৳)', s.quizReward) +
       numField('quizDailyFree', 'Daily quizzes — Free plan', s.quizDailyFree == null ? 10 : s.quizDailyFree, '1') +
@@ -5176,6 +5209,7 @@
         contestPrize1: Number(get('contestPrize1')), contestPrize2: Number(get('contestPrize2')),
         contestPrize3: Number(get('contestPrize3')),
         firstWithdrawMin: Number(get('firstWithdrawMin')),
+        requirePlanAfterFirstWithdraw: get('requirePlanAfterFirstWithdraw') === '1',
         planPlusPrice: Number(get('planPlusPrice')),
         planPlusBonusPercent: Number(get('planPlusBonusPercent')),
         planProPrice: Number(get('planProPrice')),
