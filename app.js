@@ -1032,7 +1032,7 @@
       '<p class="small muted">The app download should start automatically. ' +
       'If it does not, tap the button below. After installing, create your account ' +
       'and paste this code in the Referral code box.</p>' +
-      '<p><a class="btn gold block ref-download" href="BD-INCOME.apk" download>' +
+      '<p><a class="btn gold block ref-download" data-action="ref-download" data-text="' + esc(code) + '" href="BD-INCOME.apk" download>' +
       ICONS.download + ' Download BD INCOME App</a></p>' +
       '<button class="btn block" data-action="ref-continue">Continue on website</button>' +
       '</div></div>';
@@ -1066,6 +1066,7 @@
           (isInApk() ? '(paste the code from your friend\'s link)' : '(enter if you have one, otherwise leave blank)') +
           '</span><input type="text" name="referralCode" value="' + esc(ref) +
           '" placeholder="Paste referral code here" autocomplete="off" style="text-transform:uppercase"></label>' +
+        '<p style="margin:-6px 0 10px"><button type="button" class="btn plain small-btn" data-action="paste-ref">' + ICONS.copy + ' Paste referral code</button></p>' +
         '<button class="btn block" type="submit">Create account</button></form>';
     }
     html += '</div><p class="small muted center">Joining the Telegram channel after registration is mandatory.</p>' +
@@ -4110,16 +4111,16 @@
   }
 
   /* ---------------- actions ---------------- */
-  function copyText(text) {
+  function copyText(text, msg) {
     function fallback() {
       var ta = document.createElement('textarea');
       ta.value = text; document.body.appendChild(ta); ta.select();
-      try { document.execCommand('copy'); toast('Copied.'); }
+      try { document.execCommand('copy'); toast(msg || 'Copied.'); }
       catch (e) { toast('Copy failed — please copy the text yourself.'); }
       ta.remove();
     }
     if (navigator.clipboard && navigator.clipboard.writeText) {
-      navigator.clipboard.writeText(text).then(function () { toast('Copied.'); }, fallback);
+      navigator.clipboard.writeText(text).then(function () { toast(msg || 'Copied.'); }, fallback);
     } else fallback();
   }
 
@@ -4672,6 +4673,23 @@
       window.scrollTo(0, 0);
     } else if (action === 'theme-toggle') toggleTheme(); else if (action === 'auth-tab') {
       authTab = el.getAttribute('data-tab'); authError = ''; render();
+    } else if (action === 'ref-download') {
+      copyText(el.getAttribute('data-text') || storedRefCode(),
+        'Referral code copied - paste it in the app');
+    } else if (action === 'paste-ref') {
+      var input = document.querySelector('input[name="referralCode"]');
+      var fill = function (t) {
+        var m = String(t || '').match(/[?&]ref=([A-Za-z0-9]+)/);
+        var code = cleanRefCode(m ? m[1] : t);
+        if (code && input) { input.value = code; toast('Referral code pasted.'); }
+        else toast('No referral code found - paste it yourself.');
+      };
+      if (navigator.clipboard && navigator.clipboard.readText) {
+        navigator.clipboard.readText().then(fill, function () {
+          toast('Clipboard blocked - long-press the box and tap Paste.');
+          if (input) input.focus();
+        });
+      } else { toast('Long-press the box and tap Paste.'); if (input) input.focus(); }
     } else if (action === 'ref-continue') {
       refLandingDismissed = true; authTab = 'register'; render(); window.scrollTo(0, 0);
     } else if (action === 'logout') {
