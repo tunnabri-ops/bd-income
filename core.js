@@ -505,7 +505,7 @@
       mathReward: 0.5, mathDailyLimit: 10,
       hourlyBonus: 0.5, hourlyDailyLimit: 8,
       memoryReward: 1, memoryDailyLimit: 3,
-      firstWithdrawMin: 20, minWithdraw: 300,
+      firstWithdrawMin: 20, firstWithdrawMax: 20, minWithdraw: 300,
       requirePlanAfterFirstWithdraw: true,
       planPlusPrice: 99, planProPrice: 199,
       planPremiumPrice: 399, planUltraPrice: 799,
@@ -1001,8 +1001,11 @@
         .slice().reverse()
     };
   }
-  // Withdraw minimum for this user right now. A pending or paid
+  // Withdraw limits for this user right now. A pending or paid
   // withdraw counts as having withdrawn; a rejected one does not.
+  // First withdraw: minimum AND maximum both apply (default exactly
+  // 20 TK; firstWithdrawMax 0 = no maximum). After that only the
+  // regular minimum (default 300) applies, no maximum.
   function withdrawMinFor(db, userId) {
     var hasWithdrawnBefore = db.withdraws.some(function (w) {
       return w.userId === userId &&
@@ -1011,7 +1014,11 @@
     var min = hasWithdrawnBefore
       ? round2(db.settings.minWithdraw)
       : round2(db.settings.firstWithdrawMin == null ? 20 : db.settings.firstWithdrawMin);
-    return { minWithdrawForUser: min, hasWithdrawnBefore: hasWithdrawnBefore };
+    var firstMax = round2(db.settings.firstWithdrawMax == null
+      ? 20 : db.settings.firstWithdrawMax);
+    var max = (!hasWithdrawnBefore && firstMax > 0) ? firstMax : null;
+    return { minWithdrawForUser: min, maxWithdrawForUser: max,
+      hasWithdrawnBefore: hasWithdrawnBefore };
   }
   var RECHARGE_OPERATORS = ['Grameenphone', 'Banglalink', 'Robi', 'Airtel', 'Teletalk'];
   var FIRST_EARN_KINDS = { quiz: 1, spin: 1, checkin: 1, scratch: 1, ad: 1, youtube: 1, social: 1, video: 1, mystery: 1, math: 1, hourly: 1, memory: 1, visit: 1, article: 1, share: 1, captcha: 1, word: 1, truefalse: 1, picture: 1, typing: 1, search: 1, puzzle: 1, poll: 1 };
@@ -2339,9 +2346,15 @@
     }
     var amount = round2(input.amount);
     if (!(amount > 0)) return fail('Enter a valid amount.');
-    var minAmount = withdrawMinFor(db, userId).minWithdrawForUser;
+    var wdLimits = withdrawMinFor(db, userId);
+    var minAmount = wdLimits.minWithdrawForUser;
     if (amount < minAmount) {
       return fail('The minimum withdrawal amount is ' + minAmount + ' TK.');
+    }
+    if (wdLimits.maxWithdrawForUser != null &&
+        amount > wdLimits.maxWithdrawForUser) {
+      return fail('First withdrawal is maximum ' +
+        wdLimits.maxWithdrawForUser + ' TK.');
     }
     if (amount > user.balance) return fail('You do not have that much in your balance. Your balance is ' + user.balance + ' TK.');
     var nowMs = now || Date.now();
@@ -2531,7 +2544,7 @@
     'luckyDrawPrize',
     'mysteryDailyLimit', 'mysteryMaxPrize', 'campaignBonusPercent',
     'mathReward', 'mathDailyLimit', 'hourlyBonus', 'hourlyDailyLimit',
-    'memoryReward', 'memoryDailyLimit', 'firstWithdrawMin',
+    'memoryReward', 'memoryDailyLimit', 'firstWithdrawMin', 'firstWithdrawMax',
     'planPlusPrice', 'planProPrice', 'planPremiumPrice', 'planUltraPrice',
     'planProUltraPrice', 'planProUltraXdPrice',
     'planPlusBonusPercent', 'planProBonusPercent',
@@ -2648,6 +2661,15 @@
       }
     });
     if (clean.__error) return fail(clean.__error);
+    var mergedFirstMin = clean.firstWithdrawMin !== undefined
+      ? clean.firstWithdrawMin
+      : round2(db.settings.firstWithdrawMin == null ? 20 : db.settings.firstWithdrawMin);
+    var mergedFirstMax = clean.firstWithdrawMax !== undefined
+      ? clean.firstWithdrawMax
+      : round2(db.settings.firstWithdrawMax == null ? 20 : db.settings.firstWithdrawMax);
+    if (mergedFirstMax > 0 && mergedFirstMax < mergedFirstMin) {
+      return fail('First withdraw maximum cannot be less than the first withdraw minimum (set 0 for no maximum).');
+    }
     if (patch.planPaymentMethod !== undefined) {
       var payMethod = String(patch.planPaymentMethod).trim();
       if (payMethod !== 'bKash' && payMethod !== 'Nagad') {

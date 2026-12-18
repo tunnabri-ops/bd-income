@@ -361,6 +361,7 @@
       }).reduce(function (sum, l) { return sum + l.amount; }, 0)) : 0,
       tickets: me ? db.supportTickets.filter(function (t) { return t.userId === me.id; }).slice().reverse() : [],
       minWithdrawForUser: me ? C.withdrawMinFor(db, me.id).minWithdrawForUser : null,
+      maxWithdrawForUser: me ? C.withdrawMinFor(db, me.id).maxWithdrawForUser : null,
       hasWithdrawnBefore: me ? C.withdrawMinFor(db, me.id).hasWithdrawnBefore : false,
       planInfo: me ? C.planInfo(db, me.id) : null,
       planRequiredLock: me && C.planRequiredLock ? C.planRequiredLock(db, me.id) : false,
@@ -568,7 +569,7 @@
       welcome: null, birthday: null, refContest: null,
       ledger: [], withdraws: [], referrals: [], claims: [],
       commissionTotal: 0, commission2Total: 0, tickets: [], luckyDraw: null,
-      minWithdrawForUser: null, hasWithdrawnBefore: false, planInfo: null,
+      minWithdrawForUser: null, maxWithdrawForUser: null, hasWithdrawnBefore: false, planInfo: null,
       planRequiredLock: false,
       effectiveDailyLimits: null, earnedToday: 0, dailyEarningCap: 0,
       hourly: null, notifications: [], unreadNotifications: 0, contest: null,
@@ -593,6 +594,18 @@
       state.hasWithdrawnBefore = hasWd;
       state.minWithdrawForUser = hasWd ? state.settings.minWithdraw
         : (state.settings.firstWithdrawMin == null ? 20 : state.settings.firstWithdrawMin);
+    }
+    if (state.maxWithdrawForUser === undefined ||
+        state.maxWithdrawForUser === null) {
+      // Server does not send a maximum yet: derive it. First
+      // withdraw (no pending/paid) is capped at firstWithdrawMax
+      // (default 20; 0 = no maximum), later withdraws uncapped.
+      var wdDone = state.hasWithdrawnBefore || (state.withdraws || []).some(function (w) {
+        return w.status === 'pending' || w.status === 'paid';
+      });
+      var firstMax = state.settings.firstWithdrawMax == null
+        ? 20 : Number(state.settings.firstWithdrawMax);
+      state.maxWithdrawForUser = (!wdDone && firstMax > 0) ? firstMax : null;
     }
     if (state.planRequiredLock === undefined) {
       var lockSetting = state.settings.requirePlanAfterFirstWithdraw;
@@ -2735,8 +2748,12 @@
       '<div class="wallet-stats wallet-stats-2"><div><div class="n">' + money(u.totalEarned) + '</div><div class="t">Total earned</div></div>' +
       '<div><div class="n">' + money(u.totalWithdrawn) + '</div><div class="t">Total withdrawn</div></div></div></div>';
     var wdMin = S.minWithdrawForUser == null ? s.minWithdraw : S.minWithdrawForUser;
+    var wdMax = S.maxWithdrawForUser == null ? null : Number(S.maxWithdrawForUser);
+    var wdFirst = !S.hasWithdrawnBefore && wdMax != null && wdMax > 0;
     html += '<div class="card"><h3>Withdraw money</h3>' +
-      '<p class="muted small">You can withdraw at least <b>' + money(wdMin) + '</b>. ' +
+      '<p class="muted small">' + (wdFirst
+        ? 'First withdrawal: <b>' + money(wdMax) + '</b> maximum. '
+        : 'You can withdraw at least <b>' + money(wdMin) + '</b>. ') +
       'When you send a request, the money will be held from your balance; ' +
       'the admin will check and send the payment. If it is rejected, the money will return to your balance.</p>' +
       '<form data-form="withdraw"><div class="form-grid">' +
@@ -2746,7 +2763,9 @@
       C.RECHARGE_OPERATORS.map(function (op) { return '<option value="' + op + '">' + op + '</option>'; }).join('') +
       '</select></label>' +
       '<label class="field">Number<input type="tel" name="number" required maxlength="11" placeholder="01XXXXXXXXX"></label>' +
-      '<label class="field">Amount (৳)<input type="number" name="amount" id="wdAmount" required min="' + wdMin + '" step="any" placeholder="' + wdMin + '"></label>' +
+      '<label class="field">Amount (৳)<input type="number" name="amount" id="wdAmount" required min="' + wdMin + '"' +
+      (wdFirst ? ' max="' + wdMax + '"' : '') +
+      ' step="any" placeholder="' + wdMin + '"></label>' +
       '</div><button class="btn" type="submit">Send withdraw request</button></form></div>';
     if (S.withdraws.length) {
       html += '<div class="card"><h3>Withdraw history</h3>' + S.withdraws.map(function (w) {
@@ -3700,6 +3719,7 @@
       '<div class="form-grid">' +
       numField('referralBonus', 'Referral bonus (৳)', s.referralBonus) +
       numField('firstWithdrawMin', 'First withdraw minimum (৳)', s.firstWithdrawMin == null ? 20 : s.firstWithdrawMin) +
+      numField('firstWithdrawMax', 'First withdraw maximum (৳, 0 = no maximum)', s.firstWithdrawMax == null ? 20 : s.firstWithdrawMax) +
       '<label class="field">Plan required after first payment <span class="hint">(On: after a user\'s first paid withdraw, earning tasks stay locked until they buy any plan; plan expiry locks again)</span>' +
       '<select name="requirePlanAfterFirstWithdraw">' +
       '<option value="1"' + (s.requirePlanAfterFirstWithdraw === false || s.requirePlanAfterFirstWithdraw === 0 || s.requirePlanAfterFirstWithdraw === '0' || s.requirePlanAfterFirstWithdraw === 'false' ? '' : ' selected') + '>On — plan required</option>' +
@@ -5211,6 +5231,7 @@
         contestPrize1: Number(get('contestPrize1')), contestPrize2: Number(get('contestPrize2')),
         contestPrize3: Number(get('contestPrize3')),
         firstWithdrawMin: Number(get('firstWithdrawMin')),
+        firstWithdrawMax: Number(get('firstWithdrawMax')),
         requirePlanAfterFirstWithdraw: get('requirePlanAfterFirstWithdraw') === '1',
         planPlusPrice: Number(get('planPlusPrice')),
         planPlusBonusPercent: Number(get('planPlusBonusPercent')),
