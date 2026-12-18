@@ -6,7 +6,7 @@
 window.BD_CONFIG = {
   /* Public site address. Referral share links use this inside the APK
      (where the page address is a file:// path) and on localhost. */
-  siteUrl: 'https://boxnogor.xyz',
+  siteUrl: 'https://amar-jersey.com',
   SUPABASE_URL: 'https://rmrxthzlpsxyvylxlymm.supabase.co',
   SUPABASE_ANON_KEY: 'sb_publishable_QcJPdgWmNuj1mKcgELGGaA_Y_WcXKfL',
   /* Web Push VAPID PUBLIC key (safe to publish). Empty = push

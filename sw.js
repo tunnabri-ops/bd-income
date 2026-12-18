@@ -1,6 +1,6 @@
 /* BD INCOME service worker. Bump CACHE_VERSION on every release so users
    never get stuck on an old cached version. */
-var CACHE_VERSION = 'bd-income-v27';
+var CACHE_VERSION = 'bd-income-v28';
 var CORE_FILES = ['./', 'index.html', 'styles.css', 'config.js', 'core.js', 'app.js',
   'logo-192.png', 'logo-512.png', 'favicon.png', 'manifest.webmanifest'];
 
@@ -65,7 +65,7 @@ self.addEventListener('push', function (event) {
     icon: 'logo-192.png',
     badge: 'logo-192.png',
     tag: data.tag || 'bd-income',
-    data: { url: data.url || 'https://boxnogor.xyz/' }
+    data: { url: data.url || 'https://amar-jersey.com/' }
   };
   event.waitUntil(self.registration.showNotification(title, options));
 });
@@ -73,7 +73,7 @@ self.addEventListener('push', function (event) {
 self.addEventListener('notificationclick', function (event) {
   event.notification.close();
   var target = (event.notification.data && event.notification.data.url) ||
-    'https://boxnogor.xyz/';
+    'https://amar-jersey.com/';
   event.waitUntil(
     clients.matchAll({ type: 'window', includeUncontrolled: true })
       .then(function (list) {

@@ -741,7 +741,7 @@
   }
   function referLink() {
     var code = encodeURIComponent(S.user.referralCode);
-    var fallback = String(CFG.siteUrl || 'https://boxnogor.xyz').replace(/\/+$/, '');
+    var fallback = String(CFG.siteUrl || 'https://amar-jersey.com').replace(/\/+$/, '');
     // On the real website share that origin with a clean root link.
     // Inside the APK the page is file:///android_asset/... and on
     // localhost the address is useless to friends, so share the
@@ -923,7 +923,7 @@
   }
   function apkDownloadCard() {
     if (isInApk()) {
-      var site = String(CFG.siteUrl || 'https://boxnogor.xyz').replace(/\/+$/, '');
+      var site = String(CFG.siteUrl || 'https://amar-jersey.com').replace(/\/+$/, '');
       return '<div class="card apk-card"><div class="row"><span class="ic gold-bg">' + ICONS.phone + '</span>' +
         '<div class="grow"><h3 style="margin:0">BD INCOME app</h3>' +
         '<div class="small muted">You are already using the app. Send friends the site link: ' + esc(site) + '</div></div>' +
@@ -932,7 +932,7 @@
     }
     return '<div class="card apk-card"><div class="row"><span class="ic gold-bg">' + ICONS.phone + '</span>' +
       '<div class="grow"><h3 style="margin:0">BD INCOME Android app</h3>' +
-      '<div class="small muted">Version 1.1.0 • About 462 KB • Auto-updates</div></div>' +
+      '<div class="small muted">Version 1.2.0 • About 462 KB • Auto-updates</div></div>' +
       '<a class="btn gold" href="BD-INCOME.apk" download>' + ICONS.download + ' Download APK</a>' +
       '</div></div>';
   }
@@ -2831,7 +2831,7 @@
   function pushProfileRow() {
     var note, btn = '';
     if (!pushSupported()) {
-      note = 'Not available in this app — open boxnogor.xyz in Chrome to turn it on.';
+      note = 'Not available in this app — open amar-jersey.com in Chrome to turn it on.';
     } else if (typeof Notification !== 'undefined' && Notification.permission === 'denied') {
       note = 'Blocked — allow notifications for this site in your browser settings.';
     } else if (S.pushSubscribed) {
