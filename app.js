@@ -1564,7 +1564,6 @@
       earnTile('visit', ICONS.globe, true, 'Website visit', 'Visit websites to earn', (S.visitTasks || []).length ? plural((S.visitTasks || []).length, 'website') + ' available' : 'Coming soon') +
       earnTile('article', ICONS.book, false, 'Read articles', 'Read and answer to earn', (S.articles || []).length ? plural((S.articles || []).length, 'article') + ' available' : 'Coming soon') +
       earnTile('share', ICONS.social, true, 'Share task', 'Share the app daily', claimsToday('share').length ? 'Claimed today' : money(s.shareReward == null ? 1 : s.shareReward) + ' today') +
-      earnTile('gift', ICONS.gift, false, 'Gift shop', 'Buy gifts with balance', (S.giftItems || []).length ? plural((S.giftItems || []).length, 'gift') + ' available' : 'Coming soon') +
       earnTile('captcha', ICONS.captcha, true, 'Captcha task', 'Type the code to earn ' + money(s.captchaReward == null ? 0.5 : s.captchaReward), captchaLeft + ' left today') +
       earnTile('word', ICONS.word, false, 'Word game', 'Unscramble the word to earn ' + money(s.wordReward == null ? 1 : s.wordReward), wordLeft + ' left today') +
       earnTile('truefalse', ICONS.truefalse, true, 'True / False', 'Quick answers earn ' + money(s.trueFalseReward == null ? 0.5 : s.trueFalseReward), truefalseLeft + ' left today') +
@@ -1602,7 +1601,7 @@
     ['social', 'Social Tasks', 'social'], ['video', 'Watch Videos', 'video'],
     ['proof', 'Proof Tasks', 'camera'], ['visit', 'Website Visit', 'globe'],
     ['article', 'Read Articles', 'book'], ['share', 'Share Task', 'social'],
-    ['gift', 'Gift Shop', 'gift'], ['captcha', 'Captcha', 'captcha'],
+    ['captcha', 'Captcha', 'captcha'],
     ['word', 'Word Game', 'word'], ['truefalse', 'True / False', 'truefalse'],
     ['picture', 'Picture Quiz', 'picture'], ['typing', 'Typing', 'typing'],
     ['search', 'Search Task', 'search'], ['puzzle', 'Daily Puzzle', 'puzzle'],
@@ -1634,6 +1633,7 @@
       ICONS.dots + '</button></div>' + menu + '</div>';
   }
   function earnView() {
+    if (earnTab === 'gift') earnTab = 'quiz';
     var body = '';
     if (earnTab === 'quiz') body = quizView();
     else if (earnTab === 'ad') body = taskListView('ad');
@@ -1650,7 +1650,6 @@
     else if (earnTab === 'visit') body = taskListView('visit');
     else if (earnTab === 'article') body = articleView();
     else if (earnTab === 'share') body = shareView();
-    else if (earnTab === 'gift') body = giftShopView();
     else if (earnTab === 'captcha' || earnTab === 'word' ||
              earnTab === 'truefalse' || earnTab === 'picture' ||
              earnTab === 'typing') body = challengeView(earnTab);
@@ -1658,7 +1657,7 @@
     else if (earnTab === 'puzzle') body = puzzleView();
     else if (earnTab === 'poll') body = pollView();
     return '<h2 style="margin:2px 2px 12px">Earn</h2>' + capLine() +
-      (earnTab === 'gift' ? '' : planLockCard()) + earnCategoryBar() + body;
+      planLockCard() + earnCategoryBar() + body;
   }
 
 
@@ -2368,54 +2367,6 @@
       fallbacks +
       '</div>';
   }
-  function giftShopView() {
-    var items = S.giftItems || [];
-    var orders = S.giftOrders || [];
-    var html = '<div class="card task-card-head" style="padding-right:44px">' +
-      '<img class="task-logo-badge" src="logo-192.png" alt=""><h2>Gift shop</h2>' +
-      '<p class="muted" style="margin:0">Buy recharge packs and gifts with your ' +
-      'balance (' + money(S.user.balance) + '). The admin delivers after your order.</p></div>';
-    if (!items.length) {
-      html += '<div class="card"><div class="empty">' +
-        '<div class="big">The gift shop is empty</div>' +
-        'Gifts will appear here as soon as the admin adds them.</div></div>';
-    } else {
-      html += items.map(function (x) {
-        var out = (x.stock || 0) <= 0;
-        var afford = S.user.balance >= x.price;
-        return '<div class="card task-card-head" style="padding-right:44px">' +
-          '<img class="task-logo-badge" src="logo-192.png" alt="">' +
-          '<div class="row"><span class="ic gold-bg">' + ICONS.gift + '</span>' +
-          '<div class="grow"><div class="title" style="font-weight:700">' +
-          esc(x.name) + '</div>' +
-          '<div class="small muted">' + esc(x.description || '') + '</div>' +
-          '<div class="small muted">Stock: ' + (x.stock || 0) + '</div></div>' +
-          '<div style="text-align:right"><div style="font-weight:700">' +
-          money(x.price) + '</div>' +
-          (out ? '<span class="badge red">Out of stock</span>'
-            : '<button class="btn gold small-btn" data-action="gift-buy" data-id="' +
-              x.id + '" ' + (afford ? '' : 'disabled') + '>Buy</button>') +
-          '</div></div>' +
-          (!out && !afford
-            ? '<p class="small muted mt">You need ' + money(x.price - S.user.balance) +
-              ' more balance for this gift.</p>' : '') +
-          '</div>';
-      }).join('');
-    }
-    if (orders.length) {
-      html += '<div class="card"><h3>My gift orders</h3>' + orders.map(function (o) {
-        var badge = o.status === 'fulfilled' ? '<span class="badge green">Delivered</span>'
-          : o.status === 'rejected' ? '<span class="badge red">Cancelled &amp; refunded</span>'
-          : '<span class="badge gold">Pending delivery</span>';
-        return '<div class="list-row"><div class="grow"><div class="title">' +
-          esc(o.itemName || 'Gift') + '</div>' +
-          '<div class="small muted">' + fmtDate(o.createdAt) + '</div></div>' +
-          '<b>' + money(o.price) + '</b>' + badge + '</div>';
-      }).join('') + '</div>';
-    }
-    return html;
-  }
-
   /* ---------------- wallet / refer / profile ---------------- */
   /* ---------- v10: captcha / word / true-false / picture / typing ---------- */
   var CHALLENGE_UI = {
@@ -2748,15 +2699,11 @@
       '<div class="amount">' + money(u.balance) + '</div>' +
       '<div class="wallet-stats wallet-stats-2"><div><div class="n">' + money(u.totalEarned) + '</div><div class="t">Total earned</div></div>' +
       '<div><div class="n">' + money(u.totalWithdrawn) + '</div><div class="t">Total withdrawn</div></div></div></div>';
-    var wdMin = S.minWithdrawForUser == null ? s.minWithdraw : S.minWithdrawForUser;
     var wdMax = S.maxWithdrawForUser == null ? null : Number(S.maxWithdrawForUser);
     var wdFirst = !S.hasWithdrawnBefore && wdMax != null && wdMax > 0;
+    var wdShownMin = s.firstWithdrawMin == null ? 20 : s.firstWithdrawMin;
     html += '<div class="card"><h3>Withdraw money</h3>' +
-      '<p class="muted small">' + (wdFirst
-        ? 'First withdrawal: <b>' + money(wdMax) + '</b> maximum. '
-        : 'You can withdraw at least <b>' + money(wdMin) + '</b>. ') +
-      'When you send a request, the money will be held from your balance; ' +
-      'the admin will check and send the payment. If it is rejected, the money will return to your balance.</p>' +
+      '<p class="muted small">Minimum withdraw <b>' + money(wdShownMin) + '</b>.</p>' +
       '<form data-form="withdraw"><div class="form-grid">' +
       '<label class="field">Method<select name="method" id="wdMethod"><option value="bKash">bKash</option>' +
       '<option value="Nagad">Nagad</option><option value="recharge">Mobile recharge</option></select></label>' +
@@ -2764,9 +2711,9 @@
       C.RECHARGE_OPERATORS.map(function (op) { return '<option value="' + op + '">' + op + '</option>'; }).join('') +
       '</select></label>' +
       '<label class="field">Number<input type="tel" name="number" required maxlength="11" placeholder="01XXXXXXXXX"></label>' +
-      '<label class="field">Amount (৳)<input type="number" name="amount" id="wdAmount" required min="' + wdMin + '"' +
+      '<label class="field">Amount (৳)<input type="number" name="amount" id="wdAmount" required min="' + wdShownMin + '"' +
       (wdFirst ? ' max="' + wdMax + '"' : '') +
-      ' step="any" placeholder="' + wdMin + '"></label>' +
+      ' step="any" placeholder="' + wdShownMin + '"></label>' +
       '</div><button class="btn" type="submit">Send withdraw request</button></form></div>';
     if (S.withdraws.length) {
       html += '<div class="card"><h3>Withdraw history</h3>' + S.withdraws.map(function (w) {
@@ -4642,7 +4589,7 @@
     }
     var action = el.getAttribute('data-action');
     var claimActions = ['checkin', 'mission-claim', 'hourly-claim',
-      'birthday-claim', 'task-claim', 'spin', 'mystery', 'gift-buy',
+      'birthday-claim', 'task-claim', 'spin', 'mystery',
       'poll-vote', 'challenge-answer-btn', 'article-answer'];
     if (claimActions.indexOf(action) !== -1 && !el.disabled) {
       el.disabled = true; el.classList.add('is-busy');
@@ -5001,31 +4948,6 @@
           toast(shr.error); return;
         }
         saveLocalDb(); finishShare(shr);
-      }
-    }
-    else if (action === 'gift-buy') {
-      var giftId = el.getAttribute('data-id');
-      var giftItem = (S.giftItems || []).find(function (x) { return x.id === giftId; });
-      if (!confirm('Buy ' + (giftItem ? giftItem.name : 'this gift') + ' for ' +
-          money(giftItem ? giftItem.price : 0) + ' from your balance?')) {
-        el.disabled = false; el.classList.remove('is-busy'); return;
-      }
-      if (!guard('gift-' + giftId)) return;
-      if (SUPABASE_MODE) {
-        sbRpc('bd_buy_gift', { p_item_id: giftId })
-          .then(function () {
-            unguard('gift-' + giftId);
-            toast('Order placed! The admin will deliver your gift.');
-            refreshAndRender();
-          })
-          .catch(function (e) { unguard('gift-' + giftId); el.disabled = false; el.classList.remove('is-busy'); toast(e.message); });
-      } else {
-        var gbr = C.buyGift(db, S.user.id, giftId);
-        unguard('gift-' + giftId);
-        if (!gbr.ok) { el.disabled = false; el.classList.remove('is-busy'); toast(gbr.error); return; }
-        saveLocalDb();
-        toast('Order placed! The admin will deliver your gift.');
-        refreshAndRender();
       }
     }
     else if (action === 'birthday-claim') {
