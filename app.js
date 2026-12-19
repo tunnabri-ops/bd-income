@@ -1353,10 +1353,7 @@
     return '<div class="card plan-lock-card" style="position:relative;padding-right:44px">' +
       '<img class="card-logo-badge" src="logo-192.png" alt=""><div class="row">' +
       '<span class="ic plan-ic">' + ICONS.crown + '</span>' +
-      '<div class="grow"><h3 style="margin:0">Buy a plan to start earning</h3>' +
-      '<div class="small muted">Task earning needs a plan (Plus to Pro Ultra XD). ' +
-      'Unlimited referral still works without a plan, and referral ' +
-      'money can be withdrawn any time.</div></div>' +
+      '<div class="grow"><h3 style="margin:0">Buy any plan to start earning.</h3></div>' +
       '<button class="btn gold small-btn" data-action="go" data-view="plans">View plans</button>' +
       '</div></div>';
   }
@@ -5734,7 +5731,7 @@
       swReloaded = true;
       location.reload();
     });
-    navigator.serviceWorker.register('sw.js?v=35').then(function (reg) {
+    navigator.serviceWorker.register('sw.js?v=36').then(function (reg) {
       reg.update().catch(function () {});
       document.addEventListener('visibilitychange', function () {
         if (!document.hidden) reg.update().catch(function () {});

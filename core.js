@@ -1509,7 +1509,7 @@
     return !activePlan(db, user, now);
   }
   var PLAN_LOCK_ERROR =
-    'Buy any plan to start earning. Referral income still works without a plan.';
+    'Buy any plan to start earning.';
 
   function guardEarn(db, userId, now) {
     var user = findUser(db, userId);
