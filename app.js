@@ -265,7 +265,7 @@
   var mathSession = null;    // {challengeId, question, result}
   var memorySession = null;  // {challengeId, sequence, phase, entered, result}
   var memoryTimer = null;
-  var adminUserSearch = '', adminAdjustUserId = null;
+  var adminUserSearch = '', adminAdjustUserId = null, adminResetPwUserId = null;
   var editingQuizId = null, editingTask = null; // {kind,id}
   var adminQuizFilter = 'all'; // all | easy | medium | hard
   var editingPromoId = null, editingProofId = null;
@@ -3076,6 +3076,19 @@
           '<button class="btn plain small-btn" type="button" data-action="adjust-cancel">Cancel</button></div></form>';
       }
     }
+    if (adminResetPwUserId) {
+      var pwTarget = S.admin.users.find(function (u) { return u.id === adminResetPwUserId; });
+      if (pwTarget) {
+        html += '<form data-form="reset-password" class="mt"><div class="notice-box" style="margin-bottom:10px">' +
+          'Set a new password for <b>' + esc(pwTarget.name) + '</b> (' + esc(pwTarget.email) + '). ' +
+          'The old password cannot be shown. Tell the user their new password after saving.</div>' +
+          '<input type="hidden" name="userId" value="' + pwTarget.id + '">' +
+          '<div class="form-grid"><label class="field">New password<input type="password" name="newPassword" required minlength="6" autocomplete="new-password" placeholder="At least 6 characters"></label>' +
+          '<label class="field">Confirm new password<input type="password" name="confirmPassword" required minlength="6" autocomplete="new-password" placeholder="Type it again"></label></div>' +
+          '<div class="row"><button class="btn small-btn" type="submit">Reset password</button>' +
+          '<button class="btn plain small-btn" type="button" data-action="reset-pw-cancel">Cancel</button></div></form>';
+      }
+    }
     html += '<div class="table-scroll mt"><table class="admin-table admin-table-cards"><thead><tr>' +
       '<th>Name</th><th>Contact</th><th>Balance</th><th>Total earned</th><th>Referral code</th><th>Plan</th><th>Daily limit</th><th>Status</th><th>Action</th>' +
       '</tr></thead><tbody>' +
@@ -3110,6 +3123,7 @@
           (u.sameDevice ? '<br><span class="badge red">Same device</span>' : '') + '</td>' +
           '<td data-label="Action"><div class="row">' +
           '<button class="btn plain small-btn" data-action="adjust-open" data-id="' + u.id + '">Balance</button>' +
+          '<button class="btn plain small-btn" data-action="reset-pw-open" data-id="' + u.id + '">Reset password</button>' +
           '<button class="btn ' + (u.banned ? 'plain' : 'danger') + ' small-btn" data-action="ban-toggle" data-id="' + u.id + '" data-banned="' + (u.banned ? '1' : '0') + '">' +
           (u.banned ? 'Unban' : 'Ban') + '</button>' +
           (u.dateOfBirth ? '<button class="btn plain small-btn" data-action="dob-reset" data-id="' + u.id + '">Reset DOB</button>' : '') +
@@ -5004,6 +5018,8 @@
     else if (action === 'admin-tab') { adminTab = el.getAttribute('data-tab'); adminMenuOpen = false; render(); window.scrollTo(0, 0); }
     else if (action === 'admin-logout') { sessionStorage.removeItem('bd_admin'); refreshAndRender(); }
     else if (action === 'adjust-open') { adminAdjustUserId = el.getAttribute('data-id'); render(); }
+    else if (action === 'reset-pw-open') { adminResetPwUserId = el.getAttribute('data-id'); render(); window.scrollTo(0, 0); }
+    else if (action === 'reset-pw-cancel') { adminResetPwUserId = null; render(); }
     else if (action === 'adjust-cancel') { adminAdjustUserId = null; render(); }
     else if (action === 'quiz-edit') { editingQuizId = el.getAttribute('data-id'); render(); window.scrollTo(0, 0); }
     else if (action === 'quiz-edit-cancel') { editingQuizId = null; render(); }
@@ -5303,6 +5319,23 @@
         var ar = C.adminAdjust(db, userId, amount, reason); done();
         if (!ar.ok) { toast(ar.error); return; }
         saveLocalDb(); adminAdjustUserId = null; toast('Balance updated.'); refreshAndRender();
+      }
+    } else if (kind === 'reset-password') {
+      var pwUserId = get('userId'), newPw = get('newPassword'), confirmPw = get('confirmPassword');
+      if (!newPw || newPw.length < 6) { done(); toast('Password must be at least 6 characters.'); return; }
+      if (newPw !== confirmPw) { done(); toast('Passwords do not match.'); return; }
+      if (!confirm('Reset this user password? They will be logged out everywhere and must use the new password.')) { done(); return; }
+      if (SUPABASE_MODE) {
+        sbRpc('bd_admin_reset_password', { p_user_id: pwUserId, p_password: newPw })
+          .then(function () { done(); adminResetPwUserId = null; toast('Password reset. Tell the user their new password.'); refreshAndRender(); })
+          .catch(function (e) { done(); toast(e.message); });
+      } else {
+        sha256(newPw).then(function (hash) {
+          var rr = C.adminResetPassword(db, pwUserId, hash); done();
+          if (!rr.ok) { toast(rr.error); return; }
+          saveLocalDb(); adminResetPwUserId = null;
+          toast('Password reset. Tell the user their new password.'); refreshAndRender();
+        });
       }
     } else if (kind === 'promo') {
       var promoCode = get('code').toUpperCase();

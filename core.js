@@ -3141,6 +3141,18 @@
     maybeBirthday(db, user, now);
     return ok({ dateOfBirth: clean, balance: user.balance });
   }
+  // Admin: set a new password for a user who forgot theirs.
+  // passHash is the SHA-256 hash computed by the app (local mode);
+  // the plain password never reaches core/storage.
+  function adminResetPassword(db, userId, passHash) {
+    var user = findUser(db, userId);
+    if (!user) return fail('User not found.');
+    if (!passHash || String(passHash).length < 16) {
+      return fail('Password must be at least 6 characters.');
+    }
+    user.passHash = String(passHash);
+    return ok({});
+  }
   function adminResetDob(db, userId) {
     var user = findUser(db, userId);
     if (!user) return fail('User not found.');
@@ -3746,6 +3758,7 @@
     effectiveEarningCap: effectiveEarningCap, planDailyCap: planDailyCap,
     requestPlan: requestPlan, processPlanOrder: processPlanOrder,
     adminSetPlan: adminSetPlan, adminSetUserCap: adminSetUserCap,
+    adminResetPassword: adminResetPassword,
     adminAdjust: adminAdjust, setBanned: setBanned, updateSettings: updateSettings,
     upsertQuiz: upsertQuiz, deleteQuiz: deleteQuiz,
     upsertTask: upsertTask, deleteTask: deleteTask,
