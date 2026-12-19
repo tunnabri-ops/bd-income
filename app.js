@@ -2731,14 +2731,29 @@
       ? (s.minWithdraw == null ? 20 : s.minWithdraw)
       : S.minWithdrawForUser;
     var wdPlan = currentPlan();
+    // Never render max < min on the amount input: a free user
+    // with referral balance below the minimum (e.g. 0) would
+    // get the browser error "Minimum value (20) must be less
+    // than maximum value (0)". Block the form with clear text
+    // instead, and only set a max attribute when it is valid.
+    var wdBlocked = wdMax != null && wdMax < wdShownMin;
+    var wdBlockedText = !wdBlocked ? ''
+      : wdPlan ? 'Maximum withdraw for your plan is below the minimum.'
+      : (u.balance || 0) >= wdShownMin ? 'Buy any plan to withdraw.'
+      : 'You need at least ' + money(wdShownMin) +
+        ' referral balance to withdraw without a plan.';
     html += '<div class="card" style="position:relative"><img class="card-logo-badge" src="logo-192.png" alt=""><h3>Withdraw money</h3>' +
       '<p class="muted small">Minimum withdraw <b>' + money(wdShownMin) + '</b>' +
-      (wdMax != null
+      (wdMax != null && !wdBlocked
         ? ' • Maximum <b>' + money(wdMax) + '</b>' +
           (wdPlan ? ' (' + planName(wdPlan.plan) + ' plan)'
             : ' (referral balance only — buy a plan to withdraw work earnings)')
         : '') +
       '. Request any time; referral money is used first.</p>' +
+      (wdBlocked
+        ? '<p class="small" style="font-weight:700">' +
+          esc(wdBlockedText) + '</p>'
+        : '') +
       '<form data-form="withdraw">' +
       '<div class="field"><span class="field-label">Method</span>' +
       '<div class="wd-methods" role="radiogroup" aria-label="Withdraw method">' +
@@ -2757,9 +2772,12 @@
       '</select></label>' +
       '<label class="field">Number<input type="tel" name="number" required maxlength="11" placeholder="01XXXXXXXXX"></label>' +
       '<label class="field">Amount (৳)<input type="number" name="amount" id="wdAmount" required min="' + wdShownMin + '"' +
-      (wdMax != null ? ' max="' + wdMax + '"' : '') +
+      (wdMax != null && !wdBlocked ? ' max="' + wdMax + '"' : '') +
+      (wdBlocked ? ' disabled' : '') +
       ' step="any" placeholder="' + wdShownMin + '"></label>' +
-      '</div><button class="btn" type="submit">Send withdraw request</button></form></div>';
+      '</div><button class="btn" type="submit"' +
+      (wdBlocked ? ' disabled' : '') +
+      '>Send withdraw request</button></form></div>';
     if (S.withdraws.length) {
       html += '<div class="card"><h3>Withdraw history</h3>' + S.withdraws.map(function (w) {
         var badge = w.status === 'paid' ? '<span class="badge green">Paid</span>'
@@ -5731,7 +5749,7 @@
       swReloaded = true;
       location.reload();
     });
-    navigator.serviceWorker.register('sw.js?v=36').then(function (reg) {
+    navigator.serviceWorker.register('sw.js?v=37').then(function (reg) {
       reg.update().catch(function () {});
       document.addEventListener('visibilitychange', function () {
         if (!document.hidden) reg.update().catch(function () {});
