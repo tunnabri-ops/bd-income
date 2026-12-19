@@ -854,6 +854,26 @@ html[data-theme="dark"] .plan-theme-proultraxd{--plan-accent:#000000;--plan-soft
 html[data-theme="dark"] .pay-method-bkash.selected{background:#3D1622}
 html[data-theme="dark"] .pay-method-nagad.selected{background:#3D2013}
 .pay-method:disabled{opacity:.55;cursor:not-allowed}
+/* withdraw method cards: bKash / Nagad / Mobile Recharge always visible */
+.field{margin-bottom:13px}
+.field-label{display:block;font-weight:600;font-size:15px;margin-bottom:8px}
+.wd-methods{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.wd-method{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-height:64px;
+  padding:10px;border-radius:12px;cursor:pointer;background:var(--card);color:var(--ink);
+  border:2px solid var(--input-border)}
+.wd-method input{position:absolute;opacity:0;pointer-events:none}
+.wd-method-name{font-size:16px;font-weight:800;line-height:1.15}
+.wd-method-sub{font-size:12px;color:var(--muted)}
+.wd-method-bkash .wd-method-name{color:#D12053}
+.wd-method-nagad .wd-method-name{color:#EE4023}
+.wd-method-recharge .wd-method-name{color:var(--green)}
+.wd-method-bkash:has(input:checked){border-color:#D12053;background:#FDECEF;box-shadow:0 0 0 1.5px #D12053}
+.wd-method-nagad:has(input:checked){border-color:#EE4023;background:#FFF0E8;box-shadow:0 0 0 1.5px #EE4023}
+.wd-method-recharge:has(input:checked){border-color:var(--green);background:var(--green-soft,#E6F2ED);box-shadow:0 0 0 1.5px var(--green)}
+html[data-theme="dark"] .wd-method-bkash:has(input:checked){background:#3D1622}
+html[data-theme="dark"] .wd-method-nagad:has(input:checked){background:#3D2013}
+html[data-theme="dark"] .wd-method-recharge:has(input:checked){background:#123528}
+@media(max-width:380px){.wd-method{padding:8px;min-height:58px}.wd-method-name{font-size:14px}}
 .pay-copy-row input{font-size:19px;font-weight:700;letter-spacing:1px}
 .plan-pay-card{border-top:5px solid var(--plan-accent,var(--green))}
 @media(max-width:430px){

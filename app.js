@@ -2704,10 +2704,17 @@
     var wdShownMin = s.firstWithdrawMin == null ? 20 : s.firstWithdrawMin;
     html += '<div class="card"><h3>Withdraw money</h3>' +
       '<p class="muted small">Minimum withdraw <b>' + money(wdShownMin) + '</b>.</p>' +
-      '<form data-form="withdraw"><div class="form-grid">' +
-      '<label class="field">Method<select name="method" id="wdMethod"><option value="bKash">bKash</option>' +
-      '<option value="Nagad">Nagad</option><option value="recharge">Mobile recharge</option></select></label>' +
-      '<label class="field" id="wdOperatorWrap" hidden>Operator<select name="operator" id="wdOperator">' +
+      '<form data-form="withdraw">' +
+      '<div class="field"><span class="field-label">Method</span>' +
+      '<div class="wd-methods" role="radiogroup" aria-label="Withdraw method">' +
+      '<label class="wd-method wd-method-recharge"><input type="radio" name="method" value="recharge" checked>' +
+      '<span class="wd-method-name">Mobile Recharge</span><span class="wd-method-sub">All operators</span></label>' +
+      '<label class="wd-method wd-method-bkash"><input type="radio" name="method" value="bKash">' +
+      '<span class="wd-method-name">bKash</span><span class="wd-method-sub">Send money</span></label>' +
+      '<label class="wd-method wd-method-nagad"><input type="radio" name="method" value="Nagad">' +
+      '<span class="wd-method-name">Nagad</span><span class="wd-method-sub">Send money</span></label>' +
+      '</div></div><div class="form-grid">' +
+      '<label class="field" id="wdOperatorWrap">Operator<select name="operator" id="wdOperator">' +
       C.RECHARGE_OPERATORS.map(function (op) { return '<option value="' + op + '">' + op + '</option>'; }).join('') +
       '</select></label>' +
       '<label class="field">Number<input type="tel" name="number" required maxlength="11" placeholder="01XXXXXXXXX"></label>' +
@@ -5614,7 +5621,7 @@
     if (ev.key === 'Escape' && adminMenuOpen) { adminMenuOpen = false; render(); }
   });
   document.addEventListener('change', function (ev) {
-    if (ev.target && ev.target.id === 'wdMethod') {
+    if (ev.target && ev.target.name === 'method' && ev.target.type === 'radio') {
       var wrap = document.getElementById('wdOperatorWrap');
       if (wrap) wrap.hidden = ev.target.value !== 'recharge';
     }
