@@ -239,6 +239,7 @@
     captcha: 'Captcha task', word: 'Word game', truefalse: 'True / False',
     picture: 'Picture quiz', typing: 'Typing task', search: 'Search task',
     puzzle: 'Daily puzzle', poll: 'Poll vote',
+    refplan: 'Referral plan bonus', telegram: 'Telegram join bonus',
     withdraw_request: 'Withdraw request',
     withdraw_refund: 'Withdraw refund', admin_adjust: 'Admin adjustment'
   };
@@ -301,7 +302,11 @@
     return {
       id: u.id, name: u.name, phone: u.phone, email: u.email,
       referralCode: u.referralCode, telegramJoined: !!u.telegramJoined,
-      banned: !!u.banned, balance: u.balance, totalEarned: u.totalEarned,
+      banned: !!u.banned, balance: u.balance,
+      referralBalance: C.referralBalanceOf ? C.referralBalanceOf(u) : 0,
+      workBalance: C.round2((u.balance || 0) -
+        (C.referralBalanceOf ? C.referralBalanceOf(u) : 0)),
+      totalEarned: u.totalEarned,
       totalWithdrawn: u.totalWithdrawn, isAdmin: !!u.isAdmin, createdAt: u.createdAt,
       level: u.level || 1, checkinStreak: u.checkinStreak || 0,
       plan: u.plan || 'free', planExpiresAt: u.planExpiresAt || null,
@@ -363,6 +368,8 @@
       minWithdrawForUser: me ? C.withdrawMinFor(db, me.id).minWithdrawForUser : null,
       maxWithdrawForUser: me ? C.withdrawMinFor(db, me.id).maxWithdrawForUser : null,
       hasWithdrawnBefore: me ? C.withdrawMinFor(db, me.id).hasWithdrawnBefore : false,
+      referralBalance: me ? C.balanceSplit(db, me.id).referralBalance : 0,
+      workBalance: me ? C.balanceSplit(db, me.id).workBalance : 0,
       planInfo: me ? C.planInfo(db, me.id) : null,
       planRequiredLock: me && C.planRequiredLock ? C.planRequiredLock(db, me.id) : false,
       effectiveDailyLimits: me && C.effectiveDailyLimits ? C.effectiveDailyLimits(db, me.id) : null,
@@ -570,6 +577,7 @@
       ledger: [], withdraws: [], referrals: [], claims: [],
       commissionTotal: 0, commission2Total: 0, tickets: [], luckyDraw: null,
       minWithdrawForUser: null, maxWithdrawForUser: null, hasWithdrawnBefore: false, planInfo: null,
+      referralBalance: 0, workBalance: 0,
       planRequiredLock: false,
       effectiveDailyLimits: null, earnedToday: 0, dailyEarningCap: 0,
       hourly: null, notifications: [], unreadNotifications: 0, contest: null,
@@ -587,37 +595,46 @@
       if (state.settings[k] === undefined) state.settings[k] = defaults[k];
     });
     if (state.user && state.user.level === undefined) state.user.level = 1;
-    if (state.minWithdrawForUser == null && state.user) {
-      var hasWd = (state.withdraws || []).some(function (w) {
-        return w.status === 'pending' || w.status === 'paid';
-      });
-      state.hasWithdrawnBefore = hasWd;
-      state.minWithdrawForUser = hasWd ? state.settings.minWithdraw
-        : (state.settings.firstWithdrawMin == null ? 20 : state.settings.firstWithdrawMin);
-    }
-    if (state.maxWithdrawForUser === undefined ||
-        state.maxWithdrawForUser === null) {
-      // Server does not send a maximum yet: derive it. First
-      // withdraw (no pending/paid) is capped at firstWithdrawMax
-      // (default 20; 0 = no maximum), later withdraws uncapped.
-      var wdDone = state.hasWithdrawnBefore || (state.withdraws || []).some(function (w) {
-        return w.status === 'pending' || w.status === 'paid';
-      });
-      var firstMax = state.settings.firstWithdrawMax == null
-        ? 20 : Number(state.settings.firstWithdrawMax);
-      state.maxWithdrawForUser = (!wdDone && firstMax > 0) ? firstMax : null;
-    }
-    if (state.planRequiredLock === undefined) {
-      var lockSetting = state.settings.requirePlanAfterFirstWithdraw;
-      var lockOn = !(lockSetting === false || lockSetting === 0 ||
-        lockSetting === '0' || lockSetting === 'false');
-      var lockActivePlan = state.user && state.user.plan &&
-        state.user.plan !== 'free' && state.user.planExpiresAt &&
-        new Date(state.user.planExpiresAt) > new Date();
-      state.planRequiredLock = !!(lockOn && state.user && !lockActivePlan &&
-        (state.withdraws || []).some(function (w) {
-          return w.status === 'paid';
-        }));
+    // v35 fallbacks for an older server: min 20 for everyone,
+    // maximum by plan (free = referral balance only), earning
+    // locked without an active plan.
+    if (state.user) {
+      if (state.referralBalance === undefined ||
+          state.referralBalance === null) {
+        state.referralBalance = state.user.referralBalance || 0;
+      }
+      if (state.workBalance === undefined || state.workBalance === null) {
+        state.workBalance = C.round2((state.user.balance || 0) -
+          (state.referralBalance || 0));
+      }
+      if (state.minWithdrawForUser == null) {
+        state.minWithdrawForUser = state.settings.minWithdraw == null
+          ? 20 : state.settings.minWithdraw;
+      }
+      if (state.maxWithdrawForUser === undefined ||
+          state.maxWithdrawForUser === null) {
+        var planCaps = { plus: ['dailyCapPlus', 150],
+          pro: ['dailyCapPro', 300], premium: ['dailyCapPremium', 600],
+          ultra: ['dailyCapUltra', 1200],
+          proultra: ['dailyCapProUltra', 1500],
+          proultraxd: ['dailyCapProUltraXd', 3500] };
+        var capDef = planCaps[state.user.plan];
+        var planActive = capDef && state.user.planExpiresAt &&
+          new Date(state.user.planExpiresAt) > new Date();
+        state.maxWithdrawForUser = planActive
+          ? (Number(state.settings[capDef[0]]) > 0
+              ? Number(state.settings[capDef[0]]) : capDef[1])
+          : (state.referralBalance || 0);
+      }
+      if (state.planRequiredLock === undefined) {
+        var lockSetting = state.settings.requirePlanAfterFirstWithdraw;
+        var lockOn = !(lockSetting === false || lockSetting === 0 ||
+          lockSetting === '0' || lockSetting === 'false');
+        var lockActivePlan = state.user.plan &&
+          state.user.plan !== 'free' && state.user.planExpiresAt &&
+          new Date(state.user.planExpiresAt) > new Date();
+        state.planRequiredLock = !!(lockOn && !lockActivePlan);
+      }
     }
     if (!state.planInfo && state.user) {
       var active = state.user.plan && state.user.plan !== 'free' &&
@@ -996,9 +1013,9 @@
             (S.unreadNotifications > 0
               ? '<span class="bell-badge">' + (S.unreadNotifications > 99 ? '99+' : S.unreadNotifications) + '</span>' : '') +
             '</button>' : '') + modePill() +
-        (S && S.user && !isAdmin && currentPlan()
+        (S && S.user && S.user.telegramJoined && !isAdmin && currentPlan()
           ? '<span class="header-plan-badge">' + planChip(currentPlan().plan) + '</span>' : '') +
-        (S && S.user && !isAdmin
+        (S && S.user && S.user.telegramJoined && !isAdmin
           ? '<span class="balance-pill ' + planThemeClass(currentPlan() && currentPlan().plan) +
             '">' + ICONS.wallet + money(S.user.balance) + '</span>' : '') +
       '</div>' + (isAdmin ? '' : tickerHtml());
@@ -1075,10 +1092,17 @@
   }
 
   function telegramGateView() {
-    return '<div class="auth-wrap"><div class="card center">' +
+    var tgMax = S.settings.telegramBonusMax == null
+      ? 10 : S.settings.telegramBonusMax;
+    var tgMin = S.settings.telegramBonusMin == null
+      ? 7 : S.settings.telegramBonusMin;
+    return '<div class="auth-wrap"><div class="card center" style="position:relative">' +
+      '<img class="card-logo-badge" src="logo-192.png" alt="">' +
       '<img class="auth-logo" src="logo-512.png" alt="BD INCOME logo">' +
-      '<h2>Join on Telegram</h2>' +
-      '<p class="muted">Before you start earning, joining our Telegram channel is mandatory. ' +
+      '<h2>Join Telegram with ' + money(tgMax) + '</h2>' +
+      '<p class="muted">Join our Telegram channel and get a ' +
+      money(tgMin) + '–' + money(tgMax) + ' join bonus. ' +
+      'Your balance and wallet will show after you join. ' +
       'All updates, new tasks and payment news are posted there.</p>' +
       '<p class="telegram-handle center">' + esc(telegramHandle()) + '</p>' +
       '<p><a class="btn gold block" href="' + esc(S.settings.telegramUrl) + '" target="_blank" rel="noopener">' +
@@ -1089,8 +1113,8 @@
           ICONS.telegram + ' Verify with the bot</a></p>' +
           '<p class="small muted">After joining the channel, tap the bot link and verification will happen automatically.</p>'
         : '') +
-      '<button class="btn block" data-action="telegram-confirm">' + ICONS.check + ' I have joined, start earning</button>' +
-      '<p class="small muted mt">Join the channel, then tap the button above.</p>' +
+      '<button class="btn block" data-action="telegram-confirm">' + ICONS.check + ' I have joined</button>' +
+      '<p class="small muted mt">Join the channel, then tap the button above to get your bonus.</p>' +
       '<p><button class="btn plain small-btn" data-action="logout">Log out</button></p>' +
       '</div></div>';
   }
@@ -1323,16 +1347,16 @@
         ' — valid until ' + fmtDate(cur.expiresAt)
       : 'Current plan: Free';
   }
-  // v21: after the first paid withdraw, earning needs a plan.
+  // v35: earning always needs a plan; referral money is open.
   function planLockCard() {
     if (!S.planRequiredLock) return '';
     return '<div class="card plan-lock-card" style="position:relative;padding-right:44px">' +
       '<img class="card-logo-badge" src="logo-192.png" alt=""><div class="row">' +
       '<span class="ic plan-ic">' + ICONS.crown + '</span>' +
-      '<div class="grow"><h3 style="margin:0">Buy a plan to continue earning</h3>' +
-      '<div class="small muted">Your first payment is done. Buy any plan ' +
-      '(Plus to Pro Ultra XD) to unlock earning tasks again. ' +
-      'Wallet, support and unlimited referral (bonus + commission, plan or no plan) still work.</div></div>' +
+      '<div class="grow"><h3 style="margin:0">Buy a plan to start earning</h3>' +
+      '<div class="small muted">Task earning needs a plan (Plus to Pro Ultra XD). ' +
+      'Unlimited referral still works without a plan, and referral ' +
+      'money can be withdrawn any time.</div></div>' +
       '<button class="btn gold small-btn" data-action="go" data-view="plans">View plans</button>' +
       '</div></div>';
   }
@@ -1535,7 +1559,9 @@
         '<div><div class="n">' + money(u.totalEarned) + '</div><div class="t">Total earned</div></div>' +
         '<div><div class="n">' + money(u.totalWithdrawn) + '</div><div class="t">Total withdrawn</div></div>' +
         '<div><div class="n">' + plural(S.referrals.length, 'person') + '</div><div class="t">Referred</div></div>' +
-      '</div></div>';
+      '</div><div class="small muted" style="margin-top:8px">Referral balance <b>' +
+      money(S.referralBalance || 0) + '</b> • Plan / work balance <b>' +
+      money(S.workBalance || 0) + '</b></div></div>';
     html += telegramCard();
     html += birthdayCard();
     html += capLine();
@@ -2698,12 +2724,24 @@
       '"><div class="label">Current balance ' + planBadge() + '</div>' +
       '<div class="amount">' + money(u.balance) + '</div>' +
       '<div class="wallet-stats wallet-stats-2"><div><div class="n">' + money(u.totalEarned) + '</div><div class="t">Total earned</div></div>' +
-      '<div><div class="n">' + money(u.totalWithdrawn) + '</div><div class="t">Total withdrawn</div></div></div></div>';
+      '<div><div class="n">' + money(u.totalWithdrawn) + '</div><div class="t">Total withdrawn</div></div></div>' +
+      '<div class="wallet-stats wallet-stats-2"><div><div class="n">' +
+      money(S.referralBalance || 0) + '</div><div class="t">Referral balance</div></div>' +
+      '<div><div class="n">' + money(S.workBalance || 0) +
+      '</div><div class="t">Plan / work balance</div></div></div></div>';
     var wdMax = S.maxWithdrawForUser == null ? null : Number(S.maxWithdrawForUser);
-    var wdFirst = !S.hasWithdrawnBefore && wdMax != null && wdMax > 0;
-    var wdShownMin = s.firstWithdrawMin == null ? 20 : s.firstWithdrawMin;
-    html += '<div class="card"><h3>Withdraw money</h3>' +
-      '<p class="muted small">Minimum withdraw <b>' + money(wdShownMin) + '</b>.</p>' +
+    var wdShownMin = S.minWithdrawForUser == null
+      ? (s.minWithdraw == null ? 20 : s.minWithdraw)
+      : S.minWithdrawForUser;
+    var wdPlan = currentPlan();
+    html += '<div class="card" style="position:relative"><img class="card-logo-badge" src="logo-192.png" alt=""><h3>Withdraw money</h3>' +
+      '<p class="muted small">Minimum withdraw <b>' + money(wdShownMin) + '</b>' +
+      (wdMax != null
+        ? ' • Maximum <b>' + money(wdMax) + '</b>' +
+          (wdPlan ? ' (' + planName(wdPlan.plan) + ' plan)'
+            : ' (referral balance only — buy a plan to withdraw work earnings)')
+        : '') +
+      '. Request any time; referral money is used first.</p>' +
       '<form data-form="withdraw">' +
       '<div class="field"><span class="field-label">Method</span>' +
       '<div class="wd-methods" role="radiogroup" aria-label="Withdraw method">' +
@@ -2722,7 +2760,7 @@
       '</select></label>' +
       '<label class="field">Number<input type="tel" name="number" required maxlength="11" placeholder="01XXXXXXXXX"></label>' +
       '<label class="field">Amount (৳)<input type="number" name="amount" id="wdAmount" required min="' + wdShownMin + '"' +
-      (wdFirst ? ' max="' + wdMax + '"' : '') +
+      (wdMax != null ? ' max="' + wdMax + '"' : '') +
       ' step="any" placeholder="' + wdShownMin + '"></label>' +
       '</div><button class="btn" type="submit">Send withdraw request</button></form></div>';
     if (S.withdraws.length) {
@@ -2733,7 +2771,11 @@
         return '<div class="list-row"><div class="grow"><div class="title">' +
           esc(w.method === 'recharge' ? 'Mobile recharge (' + (w.operator || '') + ')' : w.method) +
           ' • ' + esc(w.number) + '</div>' +
-          '<div class="small muted">' + fmtDate(w.createdAt) + (w.note ? ' • ' + esc(w.note) : '') + '</div></div>' +
+          '<div class="small muted">' + fmtDate(w.createdAt) +
+          ((w.referralAmount || w.workAmount)
+            ? ' • Referral ' + money(w.referralAmount || 0) +
+              ' / Plan-work ' + money(w.workAmount || 0) : '') +
+          (w.note ? ' • ' + esc(w.note) : '') + '</div></div>' +
           '<div style="text-align:right"><div style="font-weight:700">' + money(w.amount) + '</div>' + badge + '</div></div>';
       }).join('') + '</div>';
     }
@@ -2759,7 +2801,10 @@
       '<div class="copy-row"><input type="text" readonly value="' + esc(referLink()) + '" id="referLinkInput">' +
       '<button class="btn" data-action="copy" data-text="' + esc(referLink()) + '">Copy link</button></div>' +
       '<p class="small muted">Send the link to your friends — if they open an account from the link, the code will be filled in automatically.</p>' +
-      '<p class="small" style="margin:8px 0 0"><b>Unlimited referrals</b> — refer as many people as you want, with a plan or without a plan. Referral bonus and commission always work.</p>' +
+      '<p class="small" style="margin:8px 0 0"><b>Unlimited referrals</b> — refer as many people as you want, with a plan or without a plan. Referral bonus and commission always work. ' +
+      'When your referred friend buys a plan for the first time, you also get <b>' +
+      money(s.refPlanBonus == null ? 30 : s.refPlanBonus) +
+      ' referral plan bonus</b>. Referral money can be withdrawn without a plan.</p>' +
       '<hr class="sep"><p style="margin:0">On top of that, you will earn <b>' +
       (s.referralCommissionPercent == null ? 5 : s.referralCommissionPercent) +
       '% commission</b> on every earning of a friend you referred.<br>Total commission earned so far <b>' +
@@ -2812,7 +2857,9 @@
       '<div class="small muted">' + esc(u.email) + ' • ' + esc(u.phone) + '</div>' +
       '<div class="small muted">Joined ' + fmtDate(u.createdAt) + '</div></div></div></div>' +
       '<div class="card">' +
-      '<div class="list-row"><div class="grow"><div class="title">Balance</div></div><b>' + money(u.balance) + '</b></div>' +
+      '<div class="list-row"><div class="grow"><div class="title">Balance</div>' +
+        '<div class="small muted">Referral ' + money(S.referralBalance || 0) +
+        ' • Plan / work ' + money(S.workBalance || 0) + '</div></div><b>' + money(u.balance) + '</b></div>' +
       '<div class="list-row"><div class="grow"><div class="title">Your level</div>' +
         '<div class="small muted">Your level rises as your referrals and total earnings grow, with a bonus of ' + money(S.settings.levelBonus || 10) + ' per level</div></div>' +
         levelBadge(u) + '</div>' +
@@ -3024,7 +3071,11 @@
       '<div class="small muted">' +
       esc(w.method === 'recharge' ? 'Mobile recharge (' + (w.operator || '') + ')' : w.method) +
       ' ' + esc(w.number) + ' • ' + fmtDate(w.createdAt) +
-      (w.note ? ' • ' + esc(w.note) : '') + '</div></div>' + badge + actions + '</div>';
+      (w.note ? ' • ' + esc(w.note) : '') + '</div>' +
+      '<div class="small"><span class="badge green">Referral ' +
+      money(w.referralAmount || 0) + '</span> <span class="badge gold">Plan-work ' +
+      money(w.workAmount == null ? w.amount : w.workAmount) +
+      '</span></div></div>' + badge + actions + '</div>';
   }
   function adminWithdraws() {
     return '<div class="card"><h3>All withdraw requests</h3>' +
@@ -3690,9 +3741,10 @@
       '<summary>Rewards, limits, contests and plan prices</summary>' +
       '<div class="form-grid">' +
       numField('referralBonus', 'Referral bonus (৳)', s.referralBonus) +
-      numField('firstWithdrawMin', 'First withdraw minimum (৳)', s.firstWithdrawMin == null ? 20 : s.firstWithdrawMin) +
-      numField('firstWithdrawMax', 'First withdraw maximum (৳, 0 = no maximum)', s.firstWithdrawMax == null ? 20 : s.firstWithdrawMax) +
-      '<label class="field">Plan required after first payment <span class="hint">(On: after a user\'s first paid withdraw, earning tasks stay locked until they buy any plan; plan expiry locks again)</span>' +
+      numField('refPlanBonus', 'Referral plan bonus (৳) — referred user first plan buy', s.refPlanBonus == null ? 30 : s.refPlanBonus) +
+      numField('telegramBonusMin', 'Telegram join bonus minimum (৳)', s.telegramBonusMin == null ? 7 : s.telegramBonusMin, '1') +
+      numField('telegramBonusMax', 'Telegram join bonus maximum (৳)', s.telegramBonusMax == null ? 10 : s.telegramBonusMax, '1') +
+      '<label class="field">Plan required to earn <span class="hint">(On: task earning needs an active plan; referral income and referral withdraw still work without a plan)</span>' +
       '<select name="requirePlanAfterFirstWithdraw">' +
       '<option value="1"' + (s.requirePlanAfterFirstWithdraw === false || s.requirePlanAfterFirstWithdraw === 0 || s.requirePlanAfterFirstWithdraw === '0' || s.requirePlanAfterFirstWithdraw === 'false' ? '' : ' selected') + '>On — plan required</option>' +
       '<option value="0"' + (s.requirePlanAfterFirstWithdraw === false || s.requirePlanAfterFirstWithdraw === 0 || s.requirePlanAfterFirstWithdraw === '0' || s.requirePlanAfterFirstWithdraw === 'false' ? ' selected' : '') + '>Off — free earning always</option></select></label>' +
@@ -3753,9 +3805,6 @@
       numField('dailyCapProUltraXd', 'Daily earning limit — Pro Ultra XD (৳/day)', s.dailyCapProUltraXd == null ? 3500 : s.dailyCapProUltraXd) +
       numField('planDurationDays', 'Plan duration (days)', s.planDurationDays == null ? 30 : s.planDurationDays, '1') +
       numField('dailyEarningCap', 'Daily earning limit — Free (৳/day) — 0 means no cap', s.dailyEarningCap == null ? 100 : s.dailyEarningCap) +
-      numField('withdrawMinAccountDays', 'Account age before withdraw (days) — 0 turns off', s.withdrawMinAccountDays == null ? 0 : s.withdrawMinAccountDays, '1') +
-      numField('withdrawMinReferrals', 'Minimum successful referrals to withdraw — 0 turns off', s.withdrawMinReferrals == null ? 0 : s.withdrawMinReferrals, '1') +
-      numField('withdrawCooldownDays', 'Gap between withdraws (days) — 0 turns off', s.withdrawCooldownDays == null ? 7 : s.withdrawCooldownDays, '1') +
       numField('taskCooldownSeconds', 'Gap between tasks (seconds) — 0 turns off', s.taskCooldownSeconds == null ? 10 : s.taskCooldownSeconds, '1') +
       numField('quizWrongLimit', 'Max wrong quiz answers per day — 0 turns off', s.quizWrongLimit == null ? 3 : s.quizWrongLimit, '1') +
       numField('refContestPrize1', 'Referral contest 1st prize (৳)', s.refContestPrize1 == null ? 300 : s.refContestPrize1) +
@@ -5190,6 +5239,9 @@
     } else if (kind === 'settings') {
       var patch = {
         referralBonus: Number(get('referralBonus')), minWithdraw: Number(get('minWithdraw')),
+        refPlanBonus: Number(get('refPlanBonus')),
+        telegramBonusMin: Number(get('telegramBonusMin')),
+        telegramBonusMax: Number(get('telegramBonusMax')),
         quizReward: Number(get('quizReward')),
         quizDailyFree: Number(get('quizDailyFree')), quizDailyPlus: Number(get('quizDailyPlus')),
         quizDailyPro: Number(get('quizDailyPro')), quizDailyPremium: Number(get('quizDailyPremium')),
@@ -5204,8 +5256,6 @@
         referralCommissionPercent: Number(get('referralCommissionPercent')),
         contestPrize1: Number(get('contestPrize1')), contestPrize2: Number(get('contestPrize2')),
         contestPrize3: Number(get('contestPrize3')),
-        firstWithdrawMin: Number(get('firstWithdrawMin')),
-        firstWithdrawMax: Number(get('firstWithdrawMax')),
         requirePlanAfterFirstWithdraw: get('requirePlanAfterFirstWithdraw') === '1',
         planPlusPrice: Number(get('planPlusPrice')),
         planPlusBonusPercent: Number(get('planPlusBonusPercent')),
@@ -5229,9 +5279,6 @@
         planBkashNumber: get('planBkashNumber'),
         planNagadNumber: get('planNagadNumber'),
         dailyEarningCap: Number(get('dailyEarningCap')),
-        withdrawMinAccountDays: Number(get('withdrawMinAccountDays')),
-        withdrawMinReferrals: Number(get('withdrawMinReferrals')),
-        withdrawCooldownDays: Number(get('withdrawCooldownDays')),
         taskCooldownSeconds: Number(get('taskCooldownSeconds')),
         quizWrongLimit: Number(get('quizWrongLimit')),
         referralCommission2Percent: Number(get('referralCommission2Percent')),
@@ -5687,7 +5734,7 @@
       swReloaded = true;
       location.reload();
     });
-    navigator.serviceWorker.register('sw.js?v=34').then(function (reg) {
+    navigator.serviceWorker.register('sw.js?v=35').then(function (reg) {
       reg.update().catch(function () {});
       document.addEventListener('visibilitychange', function () {
         if (!document.hidden) reg.update().catch(function () {});

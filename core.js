@@ -487,7 +487,8 @@
 
   function defaultSettings() {
     return {
-      referralBonus: 10, quizReward: 1, quizRewardMedium: 2, quizRewardHard: 3,
+      referralBonus: 10, refPlanBonus: 30,
+      telegramBonusMin: 7, telegramBonusMax: 10, quizReward: 1, quizRewardMedium: 2, quizRewardHard: 3,
       quizDailyFree: 10, quizDailyPlus: 15, quizDailyPro: 20,
       quizDailyPremium: 25, quizDailyUltra: 30,
       quizDailyProUltra: 35, quizDailyProUltraXd: 40,
@@ -505,7 +506,7 @@
       mathReward: 0.5, mathDailyLimit: 10,
       hourlyBonus: 0.5, hourlyDailyLimit: 8,
       memoryReward: 1, memoryDailyLimit: 3,
-      firstWithdrawMin: 20, firstWithdrawMax: 20, minWithdraw: 300,
+      firstWithdrawMin: 20, firstWithdrawMax: 20, minWithdraw: 20,
       requirePlanAfterFirstWithdraw: true,
       planPlusPrice: 99, planProPrice: 199,
       planPremiumPrice: 399, planUltraPrice: 799,
@@ -519,7 +520,7 @@
       planDurationDays: 30, planPaymentNumber: '', planPaymentMethod: 'bKash',
       planBkashNumber: '', planNagadNumber: '',
       dailyEarningCap: 100, withdrawMinAccountDays: 0,
-      withdrawMinReferrals: 0, withdrawCooldownDays: 7,
+      withdrawMinReferrals: 0, withdrawCooldownDays: 0,
       taskCooldownSeconds: 10, quizWrongLimit: 3,
       refContestPrize1: 300, refContestPrize2: 150, refContestPrize3: 75,
       welcomeBonus: 0, welcomeDays: 7, // welcome bonus removed (v26)
@@ -542,7 +543,7 @@
 
   function createDb() {
     return {
-      version: 11, settings: defaultSettings(), users: [], ledger: [],
+      version: 12, settings: defaultSettings(), users: [], ledger: [],
       referrals: [], claims: [], withdraws: [],
       quizQuestions: SEED_QUIZ.map(function (q, i) {
         return { id: 'quiz_' + (i + 1), question: q.question, options: q.options.slice(),
@@ -578,6 +579,14 @@
     // upgrade; an admin who later sets a wait on purpose keeps it.
     if (oldVersion < 11 && Number(db.settings.withdrawMinAccountDays) === 2) {
       db.settings.withdrawMinAccountDays = 0;
+    }
+    // v35: withdraw minimum is 20 for everyone (plan maximum
+    // replaces the old first-20-then-300 rule); no cooldown.
+    if (oldVersion < 12) {
+      if (Number(db.settings.minWithdraw) === 300) db.settings.minWithdraw = 20;
+      db.settings.withdrawCooldownDays = 0;
+      db.settings.withdrawMinAccountDays = 0;
+      db.settings.withdrawMinReferrals = 0;
     }
     // v7: quiz daily limit is per plan now (free 10, plus 15, pro 20,
     // premium 25, ultra 30); the old single quizDailyLimit is dropped
@@ -649,6 +658,29 @@
       if (u.dateOfBirth === undefined) u.dateOfBirth = null;
       if (u.birthdayLastGrantedYear === undefined) u.birthdayLastGrantedYear = null;
       if (u.welcomeGrantedAt === undefined) u.welcomeGrantedAt = null;
+      if (u.telegramBonusGrantedAt === undefined) {
+        // v35: users who already joined before the join bonus
+        // existed are marked granted (0) -- no retroactive grant.
+        u.telegramBonusGrantedAt = u.telegramJoined
+          ? (u.telegramJoinedAt || u.createdAt || null) : null;
+        u.telegramBonusAmount = 0;
+      }
+      if (u.refPlanBonusPaidAt === undefined) u.refPlanBonusPaidAt = null;
+      if (u.referralBalance === undefined) {
+        // v35 backfill: referral earnings minus past withdraws
+        // (withdraws are assumed to have used referral money
+        // first), clamped to the current balance.
+        var refEarned = (db.ledger || []).filter(function (l) {
+          return l.userId === u.id && l.amount > 0 &&
+            REFERRAL_TYPES[l.type];
+        }).reduce(function (sum, l) { return sum + l.amount; }, 0);
+        var withdrawn = (db.withdraws || []).filter(function (w) {
+          return w.userId === u.id &&
+            (w.status === 'pending' || w.status === 'paid');
+        }).reduce(function (sum, w) { return sum + w.amount; }, 0);
+        u.referralBalance = Math.max(0, Math.min(round2(u.balance || 0),
+          round2(refEarned - withdrawn)));
+      }
     });
     db.claims.forEach(function (c) {
       if (c.correct === undefined) c.correct = c.kind === 'quiz' && c.amount > 0;
@@ -696,7 +728,11 @@
           difficulty: q.difficulty, active: true });
       });
     }
-    db.withdraws.forEach(function (w) { if (w.operator === undefined) w.operator = null; });
+    db.withdraws.forEach(function (w) {
+      if (w.operator === undefined) w.operator = null;
+      if (w.referralAmount === undefined) w.referralAmount = 0;
+      if (w.workAmount === undefined) w.workAmount = w.amount;
+    });
     db.referrals.forEach(function (r) {
       if (!r.status) { r.status = 'paid'; r.paidAt = r.createdAt; }
       if (r.sameNetwork === undefined) r.sameNetwork = false;
@@ -717,7 +753,7 @@
         db.puzzleOverrides[db.puzzleOverride.date] = db.puzzleOverride;
       }
     }
-    db.version = 11;
+    db.version = 12;
     return db;
   }
 
@@ -750,8 +786,11 @@
     math: 1, hourly: 1, memory: 1, campaign: 1, plan: 1,
     visit: 1, article: 1, share: 1, refcontest: 1, welcome: 1, birthday: 1,
     captcha: 1, word: 1, truefalse: 1, picture: 1, typing: 1,
-    search: 1, puzzle: 1, poll: 1
+    search: 1, puzzle: 1, poll: 1, refplan: 1, telegram: 1
   };
+  // Referral-money bucket (v35): these credits form the separate
+  // referral balance that can be withdrawn without a plan.
+  var REFERRAL_TYPES = { referral: 1, commission: 1, commission2: 1, refplan: 1 };
   // Referrer earns a % of these. NOT referral bonus / commission itself
   // (no recursion) / level bonus / admin adjust / withdraw refund /
   // campaign bonus itself.
@@ -1001,24 +1040,45 @@
         .slice().reverse()
     };
   }
-  // Withdraw limits for this user right now. A pending or paid
-  // withdraw counts as having withdrawn; a rejected one does not.
-  // First withdraw: minimum AND maximum both apply (default exactly
-  // 20 TK; firstWithdrawMax 0 = no maximum). After that only the
-  // regular minimum (default 300) applies, no maximum.
-  function withdrawMinFor(db, userId) {
-    var hasWithdrawnBefore = db.withdraws.some(function (w) {
-      return w.userId === userId &&
-        (w.status === 'pending' || w.status === 'paid' || w.status === 'approved');
-    });
-    var min = hasWithdrawnBefore
-      ? round2(db.settings.minWithdraw)
-      : round2(db.settings.firstWithdrawMin == null ? 20 : db.settings.firstWithdrawMin);
-    var firstMax = round2(db.settings.firstWithdrawMax == null
-      ? 20 : db.settings.firstWithdrawMax);
-    var max = (!hasWithdrawnBefore && firstMax > 0) ? firstMax : null;
+  // Withdraw limits for this user right now (v35). Minimum is
+  // settings.minWithdraw (default 20) for everyone, any time.
+  // Maximum follows the active plan (same numbers as the daily
+  // earning caps: Plus 150, Pro 300, Premium 600, Ultra 1200,
+  // Pro Ultra 1500, Pro Ultra XD 3500). Without a plan only the
+  // referral balance can be withdrawn, so the maximum is that
+  // balance. Referral money is always used first; the split is
+  // recorded on the withdraw request.
+  function referralBalanceOf(user) {
+    if (!user) return 0;
+    var v = round2(user.referralBalance);
+    if (isNaN(v) || v < 0) v = 0;
+    return Math.min(v, round2(user.balance || 0));
+  }
+  function balanceSplit(db, userId) {
+    var user = findUser(db, userId);
+    var referral = referralBalanceOf(user);
+    var total = user ? round2(user.balance || 0) : 0;
+    return { balance: total, referralBalance: referral,
+      workBalance: round2(total - referral) };
+  }
+  function withdrawMinFor(db, userId, now) {
+    var user = userId ? findUser(db, userId) : null;
+    var plan = user ? activePlan(db, user, now) : null;
+    var split = balanceSplit(db, userId);
+    var min = round2(db.settings.minWithdraw == null
+      ? 20 : db.settings.minWithdraw);
+    var def = plan ? planDef(plan.id) : null;
+    var planMax = def ? round2(db.settings[def.capKey]) : 0;
+    if (def && !(planMax > 0)) planMax = def.capDefault;
+    var max = plan ? planMax : split.referralBalance;
     return { minWithdrawForUser: min, maxWithdrawForUser: max,
-      hasWithdrawnBefore: hasWithdrawnBefore };
+      hasWithdrawnBefore: db.withdraws.some(function (w) {
+        return w.userId === userId &&
+          (w.status === 'pending' || w.status === 'paid');
+      }),
+      referralBalance: split.referralBalance,
+      workBalance: split.workBalance,
+      withdrawPlan: plan ? plan.id : 'free' };
   }
   var RECHARGE_OPERATORS = ['Grameenphone', 'Banglalink', 'Robi', 'Airtel', 'Teletalk'];
   var FIRST_EARN_KINDS = { quiz: 1, spin: 1, checkin: 1, scratch: 1, ad: 1, youtube: 1, social: 1, video: 1, mystery: 1, math: 1, hourly: 1, memory: 1, visit: 1, article: 1, share: 1, captcha: 1, word: 1, truefalse: 1, picture: 1, typing: 1, search: 1, puzzle: 1, poll: 1 };
@@ -1065,6 +1125,8 @@
     if (!pending) return;
     var earned = db.claims.some(function (c) {
       return c.userId === user.id && FIRST_EARN_KINDS[c.kind];
+    }) || db.planOrders.some(function (o) {
+      return o.userId === user.id && o.status === 'approved';
     });
     if (!earned) return;
     var referrer = findUser(db, pending.referrerId);
@@ -1209,6 +1271,20 @@
 
   function addLedger(db, user, type, amount, note, now, meta) {
     user.balance = round2(user.balance + amount);
+    // v35 referral-money bucket: referral credits grow it; any
+    // spending (withdraw request, gift, admin deduction) uses
+    // referral money first. Refunds restore their split in the
+    // process functions, not here.
+    if (user.referralBalance === undefined) user.referralBalance = 0;
+    if (amount > 0 && REFERRAL_TYPES[type]) {
+      user.referralBalance = round2(user.referralBalance + amount);
+    } else if (amount < 0) {
+      user.referralBalance = Math.max(0,
+        round2(user.referralBalance + amount));
+    }
+    if (user.referralBalance > user.balance) {
+      user.referralBalance = Math.max(0, user.balance);
+    }
     if (amount > 0 && EARN_TYPES[type]) user.totalEarned = round2(user.totalEarned + amount);
     var entry = {
       id: uid('led'), userId: user.id, type: type, amount: round2(amount),
@@ -1317,6 +1393,8 @@
       level: 1, checkinStreak: 0, lastCheckinDate: null,
       plan: 'free', planExpiresAt: null, dailyCapOverride: null,
       dateOfBirth: null, birthdayLastGrantedYear: null, welcomeGrantedAt: null,
+      referralBalance: 0, telegramBonusGrantedAt: null,
+      telegramBonusAmount: 0, refPlanBonusPaidAt: null,
       signupIpHash: input.signupIpHash ? String(input.signupIpHash) : null,
       signupDeviceHash: /^[0-9a-f]{64}$/i.test(String(input.signupDeviceHash || ''))
         ? String(input.signupDeviceHash).toLowerCase() : null,
@@ -1351,14 +1429,47 @@
     return ok({ user: user });
   }
 
-  function confirmTelegram(db, userId, now) {
+  // v35: joining Telegram grants a one-time random bonus
+  // (settings telegramBonusMin..telegramBonusMax, default 7-10
+  // TK, whole taka). Only a first join after this update counts;
+  // users who joined earlier are marked granted (0) in migrateDb.
+  function maybeTelegramBonus(db, user, now, rand) {
+    if (!user || !user.telegramJoined || user.telegramBonusGrantedAt) {
+      return 0;
+    }
+    var lo = Math.max(0, Math.floor(Number(
+      db.settings.telegramBonusMin == null ? 7
+        : db.settings.telegramBonusMin)) || 0);
+    var hi = Math.max(lo, Math.floor(Number(
+      db.settings.telegramBonusMax == null ? 10
+        : db.settings.telegramBonusMax)) || lo);
+    var r = typeof rand === 'function' ? rand() : Math.random();
+    var amount = lo + Math.floor(Math.min(0.999999, Math.max(0, r)) *
+      (hi - lo + 1));
+    user.telegramBonusGrantedAt =
+      new Date(now || Date.now()).toISOString();
+    user.telegramBonusAmount = amount;
+    if (amount > 0) {
+      addLedger(db, user, 'telegram', amount,
+        'Telegram join bonus', now);
+      addNotification(db, user.id, 'Telegram join bonus',
+        'You received ' + amount + ' TK for joining our Telegram channel.',
+        'telegram', now);
+    }
+    return amount;
+  }
+  function confirmTelegram(db, userId, now, rand) {
     var user = findUser(db, userId);
     if (!user) return fail('User not found.');
+    var wasJoined = user.telegramJoined;
     user.telegramJoined = true;
-    user.telegramJoinedAt = new Date(now || Date.now()).toISOString();
+    if (!wasJoined || !user.telegramJoinedAt) {
+      user.telegramJoinedAt = new Date(now || Date.now()).toISOString();
+    }
+    var bonus = wasJoined ? 0 : maybeTelegramBonus(db, user, now, rand);
     maybePayReferral(db, user, now);
     maybeWelcome(db, user, now);
-    return ok({ user: user });
+    return ok({ user: user, telegramBonus: bonus });
   }
 
   function verifyTelegramBot(db, code, now) {
@@ -1368,20 +1479,21 @@
     var wasJoined = user.telegramJoined;
     user.telegramJoined = true;
     user.telegramJoinedAt = user.telegramJoinedAt || new Date(now || Date.now()).toISOString();
+    var bonus = wasJoined ? 0 : maybeTelegramBonus(db, user, now);
     if (!wasJoined) {
       addNotification(db, user.id, 'Telegram verification complete',
         'Your Telegram join has been verified. You can start earning now.', 'telegram', now);
     }
     maybePayReferral(db, user, now);
     maybeWelcome(db, user, now);
-    return ok({ user: user, alreadyJoined: wasJoined });
+    return ok({ user: user, alreadyJoined: wasJoined, telegramBonus: bonus });
   }
 
-  // v21: after the first PAID withdraw, task earning needs an
-  // active plan (any plan). Admin can turn the rule off in
-  // Settings (requirePlanAfterFirstWithdraw). Passive money
-  // (referral bonus/commission, contest prizes, welcome/birthday,
-  // admin adjustments) and spending (gift shop) are not locked.
+  // v35: task earning always needs an active plan (any plan).
+  // Free users cannot earn from tasks; referral bonus/commission
+  // and other passive money still work, and referral money can
+  // be withdrawn without a plan. Admin can turn the rule off in
+  // Settings (requirePlanAfterFirstWithdraw, kept key name).
   function hasPaidWithdraw(db, userId) {
     return (db.withdraws || []).some(function (w) {
       return w.userId === userId && w.status === 'paid';
@@ -1394,11 +1506,10 @@
     }
     var user = findUser(db, userId);
     if (!user) return false;
-    if (activePlan(db, user, now)) return false;
-    return hasPaidWithdraw(db, userId);
+    return !activePlan(db, user, now);
   }
   var PLAN_LOCK_ERROR =
-    'Your first payment is done. Buy any plan to continue earning.';
+    'Buy any plan to start earning. Referral income still works without a plan.';
 
   function guardEarn(db, userId, now) {
     var user = findUser(db, userId);
@@ -2346,58 +2457,41 @@
     }
     var amount = round2(input.amount);
     if (!(amount > 0)) return fail('Enter a valid amount.');
-    var wdLimits = withdrawMinFor(db, userId);
-    var minAmount = wdLimits.minWithdrawForUser;
-    if (amount < minAmount) {
-      return fail('The minimum withdrawal amount is ' + minAmount + ' TK.');
-    }
-    if (wdLimits.maxWithdrawForUser != null &&
-        amount > wdLimits.maxWithdrawForUser) {
-      return fail('First withdrawal is maximum ' +
-        wdLimits.maxWithdrawForUser + ' TK.');
+    // v35: request any time (no account-age wait, no cooldown,
+    // no referral-count gate); one pending request at a time.
+    // Minimum 20 (settings.minWithdraw). Maximum follows the
+    // plan; without a plan only referral money can be taken.
+    var wdLimits = withdrawMinFor(db, userId, now);
+    if (amount < wdLimits.minWithdrawForUser) {
+      return fail('The minimum withdrawal amount is ' +
+        wdLimits.minWithdrawForUser + ' TK.');
     }
     if (amount > user.balance) return fail('You do not have that much in your balance. Your balance is ' + user.balance + ' TK.');
-    var nowMs = now || Date.now();
+    if (wdLimits.withdrawPlan === 'free' &&
+        amount > wdLimits.referralBalance) {
+      return fail('Without a plan you can withdraw only your referral balance (' +
+        wdLimits.referralBalance + ' TK). Buy a plan to withdraw work earnings.');
+    }
+    if (wdLimits.maxWithdrawForUser != null &&
+        wdLimits.maxWithdrawForUser > 0 &&
+        amount > wdLimits.maxWithdrawForUser) {
+      return fail('Maximum withdrawal for your plan is ' +
+        wdLimits.maxWithdrawForUser + ' TK.');
+    }
     if (db.withdraws.some(function (w) {
       return w.userId === userId && w.status === 'pending';
     })) {
       return fail('You have a withdrawal request waiting for review. You can request again once it is processed.');
     }
-    var minDays = Math.max(0, Math.floor(Number(db.settings.withdrawMinAccountDays)) || 0);
-    if (minDays > 0 &&
-        nowMs - new Date(user.createdAt).getTime() < minDays * 86400000) {
-      return fail('You can withdraw ' + minDays +
-        ' days after opening your account. Please wait.');
-    }
-    var minRefs = Math.max(0, Math.floor(Number(db.settings.withdrawMinReferrals)) || 0);
-    if (minRefs > 0 && paidReferralCount(db, userId) < minRefs) {
-      return fail('You need at least ' + minRefs +
-        ' successful referrals to withdraw. Your successful referrals: ' +
-        paidReferralCount(db, userId) + '.');
-    }
-    var cooldownDays = Math.max(0,
-      Math.floor(Number(db.settings.withdrawCooldownDays)) || 0);
-    if (cooldownDays > 0) {
-      // First withdraw is exempt: cooldown only applies once a
-      // previous (pending/paid) withdraw exists. Pending is already
-      // blocked above, so in practice this measures from the last
-      // paid withdraw. Rejected ones do not start the cooldown.
-      var lastWd = null;
-      db.withdraws.forEach(function (w) {
-        if (w.userId === userId && w.status === 'paid') {
-          var t = new Date(w.processedAt || w.createdAt).getTime();
-          if (!lastWd || t > lastWd) lastWd = t;
-        }
-      });
-      if (lastWd && nowMs - lastWd < cooldownDays * 86400000) {
-        var waitDays = Math.ceil((lastWd + cooldownDays * 86400000 - nowMs) / 86400000);
-        return fail('Please wait ' + waitDays + ' more days before withdrawing again.');
-      }
-    }
+    // Referral money is used first; the split is recorded so the
+    // admin panel can show Referral vs Plan-work amounts.
+    var referralAmount = Math.min(amount, wdLimits.referralBalance);
     var w = {
       id: uid('wd'), userId: userId, method: method, operator: operator,
       number: String(input.number).trim(),
-      amount: amount, status: 'pending', note: '',
+      amount: amount, referralAmount: round2(referralAmount),
+      workAmount: round2(amount - referralAmount),
+      status: 'pending', note: '',
       createdAt: new Date(now || Date.now()).toISOString(), processedAt: null
     };
     db.withdraws.push(w);
@@ -2416,7 +2510,12 @@
     w.processedAt = new Date(now || Date.now()).toISOString();
     if (user) {
       if (approve) user.totalWithdrawn = round2(user.totalWithdrawn + w.amount);
-      else addLedger(db, user, 'withdraw_refund', w.amount, 'Withdrawal cancelled — money refunded', now);
+      else {
+        addLedger(db, user, 'withdraw_refund', w.amount, 'Withdrawal cancelled — money refunded', now);
+        // Restore the referral portion of the split (v35).
+        user.referralBalance = Math.min(user.balance,
+          round2((user.referralBalance || 0) + (w.referralAmount || 0)));
+      }
       addNotification(db, user.id,
         approve ? 'Withdrawal paid' : 'Withdrawal cancelled',
         approve
@@ -2477,6 +2576,38 @@
     db.planOrders.push(order);
     return ok({ order: order });
   }
+  // v35: when a referred user buys a plan for the first time
+  // (approved order, not an admin-set plan), the referrer gets a
+  // one-time bonus (settings.refPlanBonus, default 30 TK) into
+  // the referral balance. Same-IP/device and banned referrers
+  // are skipped, same as the referral bonus.
+  function maybeRefPlanBonus(db, user, now) {
+    if (!user || !user.referredBy || user.refPlanBonusPaidAt) return 0;
+    var firstBuy = db.planOrders.filter(function (o) {
+      return o.userId === user.id && o.status === 'approved';
+    }).length <= 1;
+    if (!firstBuy) {
+      user.refPlanBonusPaidAt = new Date(now || Date.now()).toISOString();
+      return 0;
+    }
+    var referrer = findUser(db, user.referredBy);
+    user.refPlanBonusPaidAt = new Date(now || Date.now()).toISOString();
+    if (!referrer || referrer.banned) return 0;
+    if (user.signupIpHash && referrer.signupIpHash &&
+        user.signupIpHash === referrer.signupIpHash) return 0;
+    if (user.signupDeviceHash && referrer.signupDeviceHash &&
+        user.signupDeviceHash === referrer.signupDeviceHash) return 0;
+    var bonus = round2(db.settings.refPlanBonus == null
+      ? 30 : db.settings.refPlanBonus);
+    if (!(bonus > 0)) return 0;
+    addLedger(db, referrer, 'refplan', bonus,
+      'Referral plan bonus — ' + user.name + ' bought a plan', now,
+      { referredId: user.id });
+    addNotification(db, referrer.id, 'Referral plan bonus',
+      user.name + ' bought a plan. You received ' + bonus +
+      ' TK referral plan bonus.', 'referral', now);
+    return bonus;
+  }
   function processPlanOrder(db, orderId, approve, now) {
     var order = db.planOrders.find(function (o) { return o.id === orderId; });
     if (!order) return fail('Plan order not found.');
@@ -2492,6 +2623,8 @@
         activated.expiresAt.slice(0, 10) + '. You will earn an extra ' +
         Math.min(200, Math.max(0, Number(db.settings[def.bonusKey]) || 0)) +
         '% bonus on every earning.', 'plan', now);
+      maybeRefPlanBonus(db, user, now);
+      maybePayReferral(db, user, now);
     } else if (user && def) {
       addNotification(db, user.id, 'Plan order cancelled',
         'Your ' + def.name + ' plan order was cancelled. ' +
@@ -2533,7 +2666,8 @@
     return ok({ user: user });
   }
 
-  var NUMERIC_SETTINGS = ['referralBonus', 'quizReward', 'quizRewardMedium',
+  var NUMERIC_SETTINGS = ['referralBonus', 'refPlanBonus',
+    'telegramBonusMin', 'telegramBonusMax', 'quizReward', 'quizRewardMedium',
     'quizRewardHard', 'quizDailyFree', 'quizDailyPlus', 'quizDailyPro',
     'quizDailyPremium', 'quizDailyUltra', 'quizDailyProUltra',
     'quizDailyProUltraXd', 'adDailyLimit',
@@ -2667,6 +2801,15 @@
     var mergedFirstMax = clean.firstWithdrawMax !== undefined
       ? clean.firstWithdrawMax
       : round2(db.settings.firstWithdrawMax == null ? 20 : db.settings.firstWithdrawMax);
+    var mergedTgMin = clean.telegramBonusMin !== undefined
+      ? clean.telegramBonusMin
+      : round2(db.settings.telegramBonusMin == null ? 7 : db.settings.telegramBonusMin);
+    var mergedTgMax = clean.telegramBonusMax !== undefined
+      ? clean.telegramBonusMax
+      : round2(db.settings.telegramBonusMax == null ? 10 : db.settings.telegramBonusMax);
+    if (mergedTgMax < mergedTgMin) {
+      return fail('Telegram bonus maximum cannot be less than the minimum.');
+    }
     if (mergedFirstMax > 0 && mergedFirstMax < mergedFirstMin) {
       return fail('First withdraw maximum cannot be less than the first withdraw minimum (set 0 for no maximum).');
     }
@@ -3210,6 +3353,7 @@
     var order = {
       id: uid('giftorder'), userId: userId, itemId: item.id,
       itemName: item.name, price: price, status: 'pending',
+      referralAmount: Math.min(price, referralBalanceOf(user)),
       createdAt: new Date(now || Date.now()).toISOString(), processedAt: null
     };
     db.giftOrders.push(order);
@@ -3233,6 +3377,9 @@
       if (user) {
         addLedger(db, user, 'gift_refund', order.price,
           'Gift order refund — ' + order.itemName, now);
+        user.referralBalance = Math.min(user.balance,
+          round2((user.referralBalance || 0) +
+            (order.referralAmount || 0)));
         addNotification(db, user.id, 'Gift order cancelled',
           'Your gift order (' + order.itemName + ') was cancelled and ' +
           order.price + ' TK has been refunded.', 'gift', now);
@@ -3705,7 +3852,7 @@
   }
 
   function validateDb(db) {
-    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11) &&
+    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12) &&
       Array.isArray(db.users) && Array.isArray(db.ledger) &&
       db.settings && Array.isArray(db.quizQuestions) && Array.isArray(db.adTasks) &&
       Array.isArray(db.ytTasks) && Array.isArray(db.withdraws) && Array.isArray(db.claims));
@@ -3749,6 +3896,9 @@
     requestWithdraw: requestWithdraw, processWithdraw: processWithdraw,
     withdrawMinFor: withdrawMinFor, capInfo: capInfo, earnedToday: earnedToday,
     hasPaidWithdraw: hasPaidWithdraw, planRequiredLock: planRequiredLock,
+    balanceSplit: balanceSplit, referralBalanceOf: referralBalanceOf,
+    maybeTelegramBonus: maybeTelegramBonus,
+    maybeRefPlanBonus: maybeRefPlanBonus, REFERRAL_TYPES: REFERRAL_TYPES,
     PLAN_LOCK_ERROR: PLAN_LOCK_ERROR,
     PLANS: PLANS, planDef: planDef, activePlan: activePlan, planInfo: planInfo,
     planPaymentNumbers: planPaymentNumbers, userPlanId: userPlanId,
@@ -3759,7 +3909,7 @@
     requestPlan: requestPlan, processPlanOrder: processPlanOrder,
     adminSetPlan: adminSetPlan, adminSetUserCap: adminSetUserCap,
     adminResetPassword: adminResetPassword,
-    adminAdjust: adminAdjust, setBanned: setBanned, updateSettings: updateSettings,
+    adminAdjust: adminAdjust, credit: credit, setBanned: setBanned, updateSettings: updateSettings,
     upsertQuiz: upsertQuiz, deleteQuiz: deleteQuiz,
     upsertTask: upsertTask, deleteTask: deleteTask,
     upsertExtraTask: upsertExtraTask, deleteExtraTask: deleteExtraTask,
