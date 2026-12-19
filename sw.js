@@ -1,6 +1,6 @@
 /* BD INCOME service worker. Bump CACHE_VERSION on every release so users
    never get stuck on an old cached version. */
-var CACHE_VERSION = 'bd-income-v33';
+var CACHE_VERSION = 'bd-income-v34';
 var CORE_FILES = ['./', 'index.html', 'styles.css', 'config.js', 'core.js', 'app.js',
   'logo-192.png', 'logo-512.png', 'favicon.png', 'manifest.webmanifest'];
 
@@ -25,8 +25,9 @@ self.addEventListener('fetch', function (event) {
   var url = new URL(event.request.url);
   // Never cache API / auth traffic.
   if (event.request.method !== 'GET' || url.origin !== self.location.origin) return;
+  var isCode = /\.(html|css|js)$/.test(url.pathname) || url.pathname.endsWith('/');
   event.respondWith(
-    fetch(event.request).then(function (res) {
+    fetch(event.request, isCode ? { cache: 'no-cache' } : undefined).then(function (res) {
       // Only cache successful static assets — never the APK
       // download or error responses.
       var isStatic = /\.(html|css|js|png|webmanifest)$/.test(url.pathname) ||

@@ -5680,6 +5680,18 @@
     render();
   });
   if ('serviceWorker' in navigator && (location.protocol === 'https:' || location.hostname === 'localhost')) {
-    navigator.serviceWorker.register('sw.js').catch(function () { /* PWA is optional */ });
+    var swReloaded = false;
+    var hadController = !!navigator.serviceWorker.controller;
+    navigator.serviceWorker.addEventListener('controllerchange', function () {
+      if (swReloaded || !hadController) return;
+      swReloaded = true;
+      location.reload();
+    });
+    navigator.serviceWorker.register('sw.js?v=34').then(function (reg) {
+      reg.update().catch(function () {});
+      document.addEventListener('visibilitychange', function () {
+        if (!document.hidden) reg.update().catch(function () {});
+      });
+    }).catch(function () { /* PWA is optional */ });
   }
 })();
