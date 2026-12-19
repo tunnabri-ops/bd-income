@@ -2707,8 +2707,11 @@
       '<form data-form="withdraw">' +
       '<div class="field"><span class="field-label">Method</span>' +
       '<div class="wd-methods" role="radiogroup" aria-label="Withdraw method">' +
-      '<label class="wd-method wd-method-recharge"><input type="radio" name="method" value="recharge" checked>' +
+      '<label class="wd-method wd-method-recharge wd-method-main"><input type="radio" name="method" value="recharge" checked>' +
       '<span class="wd-method-name">Mobile Recharge</span><span class="wd-method-sub">All operators</span></label>' +
+      '</div>' +
+      '<button type="button" class="btn plain small-btn wd-more-btn" data-action="wd-more" aria-expanded="false">More payment options (bKash / Nagad) ▾</button>' +
+      '<div class="wd-methods wd-more-methods" id="wdMoreMethods" hidden>' +
       '<label class="wd-method wd-method-bkash"><input type="radio" name="method" value="bKash">' +
       '<span class="wd-method-name">bKash</span><span class="wd-method-sub">Send money</span></label>' +
       '<label class="wd-method wd-method-nagad"><input type="radio" name="method" value="Nagad">' +
@@ -4615,7 +4618,15 @@
     if (claimActions.indexOf(action) !== -1 && !el.disabled) {
       el.disabled = true; el.classList.add('is-busy');
     }
-    if (action === 'earn-menu') {
+    if (action === 'wd-more') {
+      var more = document.getElementById('wdMoreMethods');
+      if (more) {
+        more.hidden = !more.hidden;
+        el.setAttribute('aria-expanded', more.hidden ? 'false' : 'true');
+        el.textContent = more.hidden
+          ? 'More payment options (bKash / Nagad) ▾' : 'Hide payment options ▴';
+      }
+    } else if (action === 'earn-menu') {
       earnMenuOpen = !earnMenuOpen; render();
     } else if (action === 'go') {
       earnMenuOpen = false;

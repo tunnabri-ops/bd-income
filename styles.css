@@ -857,7 +857,10 @@ html[data-theme="dark"] .pay-method-nagad.selected{background:#3D2013}
 /* withdraw method cards: bKash / Nagad / Mobile Recharge always visible */
 .field{margin-bottom:13px}
 .field-label{display:block;font-weight:600;font-size:15px;margin-bottom:8px}
-.wd-methods{display:grid;grid-template-columns:repeat(3,1fr);gap:8px}
+.wd-methods{display:grid;grid-template-columns:1fr;gap:8px}
+.wd-more-methods{grid-template-columns:1fr 1fr;margin-top:8px}
+.wd-more-methods[hidden]{display:none!important}
+.wd-more-btn{margin-top:8px}
 .wd-method{display:flex;flex-direction:column;align-items:flex-start;gap:2px;min-height:64px;
   padding:10px;border-radius:12px;cursor:pointer;background:var(--card);color:var(--ink);
   border:2px solid var(--input-border)}
