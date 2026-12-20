@@ -240,6 +240,7 @@
     picture: 'Picture quiz', typing: 'Typing task', search: 'Search task',
     puzzle: 'Daily puzzle', poll: 'Poll vote',
     refplan: 'Referral plan bonus', telegram: 'Telegram join bonus',
+    clawback: 'Referral earnings removed',
     withdraw_request: 'Withdraw request',
     withdraw_refund: 'Withdraw refund', admin_adjust: 'Admin adjustment'
   };
@@ -5113,7 +5114,7 @@
     else if (action === 'task-edit-cancel') { editingTask = null; render(); }
     else if (action === 'ban-toggle') {
       var uid = el.getAttribute('data-id'), banned = el.getAttribute('data-banned') !== '1';
-      if (!confirm(banned ? 'Ban this user account?' : 'Unban this user account?')) return;
+      if (!confirm(banned ? 'Ban this user account? Referral money this account generated will be taken back from the referrer.' : 'Unban this user account?')) return;
       adminCall('bd_admin_set_banned', { p_user_id: uid, p_banned: banned }, function () {
         return C.setBanned(db, uid, banned);
       }, banned ? 'Account banned.' : 'Account unbanned.');
@@ -5749,7 +5750,7 @@
       swReloaded = true;
       location.reload();
     });
-    navigator.serviceWorker.register('sw.js?v=37').then(function (reg) {
+    navigator.serviceWorker.register('sw.js?v=38').then(function (reg) {
       reg.update().catch(function () {});
       document.addEventListener('visibilitychange', function () {
         if (!document.hidden) reg.update().catch(function () {});

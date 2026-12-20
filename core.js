@@ -543,7 +543,7 @@
 
   function createDb() {
     return {
-      version: 12, settings: defaultSettings(), users: [], ledger: [],
+      version: 13, settings: defaultSettings(), users: [], ledger: [],
       referrals: [], claims: [], withdraws: [],
       quizQuestions: SEED_QUIZ.map(function (q, i) {
         return { id: 'quiz_' + (i + 1), question: q.question, options: q.options.slice(),
@@ -737,6 +737,11 @@
       if (!r.status) { r.status = 'paid'; r.paidAt = r.createdAt; }
       if (r.sameNetwork === undefined) r.sameNetwork = false;
       if (r.sameDevice === undefined) r.sameDevice = false;
+      if (r.clawbackAt === undefined) r.clawbackAt = null;
+      if (r.clawbackAmount === undefined) r.clawbackAmount = 0;
+    });
+    db.ledger.forEach(function (l) {
+      if (l.clawedBackAt === undefined) l.clawedBackAt = null;
     });
     if (!db.pushConfig || typeof db.pushConfig !== 'object') {
       db.pushConfig = { publicKey: '' };
@@ -753,7 +758,10 @@
         db.puzzleOverrides[db.puzzleOverride.date] = db.puzzleOverride;
       }
     }
-    db.version = 12;
+    // v38: one-time clawback of referral money already paid for
+    // same-device referrals (markers make it idempotent).
+    if (oldVersion < 13) clawbackSameDeviceReferrals(db);
+    db.version = 13;
     return db;
   }
 
@@ -1141,7 +1149,7 @@
     pending.status = 'paid';
     pending.paidAt = new Date(now || Date.now()).toISOString();
     if (pending.amount > 0) {
-      addLedger(db, referrer, 'referral', pending.amount, 'Referral bonus — ' + user.name, now);
+      addLedger(db, referrer, 'referral', pending.amount, 'Referral bonus — ' + user.name, now, { referredId: user.id });
     }
   }
 
@@ -1290,6 +1298,7 @@
       id: uid('led'), userId: user.id, type: type, amount: round2(amount),
       balanceAfter: user.balance, note: note || '',
       referredId: meta && meta.referredId ? meta.referredId : null,
+      clawedBackAt: null,
       createdAt: new Date(now || Date.now()).toISOString()
     };
     db.ledger.push(entry);
@@ -1414,6 +1423,7 @@
           referrer.signupIpHash === user.signupIpHash),
         sameDevice: !!(user.signupDeviceHash && referrer.signupDeviceHash &&
           referrer.signupDeviceHash === user.signupDeviceHash),
+        clawbackAt: null, clawbackAmount: 0,
         createdAt: new Date(now || Date.now()).toISOString()
       });
     }
@@ -2659,11 +2669,91 @@
     return ok({ user: user });
   }
 
-  function setBanned(db, userId, banned) {
+  // v38 clawback: take back referral money (bonus + commission +
+  // commission2 + refplan) that one referred user generated, from
+  // whoever received it. Each paid item is marked (referral row /
+  // ledger entry) so it can never be taken twice. The deduction
+  // floors at the recipient's current balance (referral balance
+  // is spent first, like any other deduction); the ledger entry
+  // records the amount actually taken. Unbanning never restores.
+  function clawbackReferralEarnings(db, referredId, reason, now) {
+    var earner = findUser(db, referredId);
+    var stamp = new Date(now || Date.now()).toISOString();
+    var due = {}; // recipientId -> amount due back
+    var ref = db.referrals.find(function (r) {
+      return r.referredId === referredId;
+    });
+    if (ref && ref.status === 'paid' && !ref.clawbackAt &&
+        round2(ref.amount) > 0) {
+      ref.clawbackAt = stamp;
+      ref.clawbackAmount = round2(ref.amount);
+      due[ref.referrerId] = round2((due[ref.referrerId] || 0) +
+        ref.clawbackAmount);
+    }
+    db.ledger.forEach(function (l) {
+      if (l.referredId === referredId && l.amount > 0 &&
+          !l.clawedBackAt &&
+          (l.type === 'commission' || l.type === 'commission2' ||
+           l.type === 'refplan')) {
+        l.clawedBackAt = stamp;
+        due[l.userId] = round2((due[l.userId] || 0) + l.amount);
+      }
+    });
+    var results = [];
+    Object.keys(due).forEach(function (recipientId) {
+      var recipient = findUser(db, recipientId);
+      if (!recipient || !(due[recipientId] > 0)) return;
+      var actual = Math.min(round2(recipient.balance || 0),
+        due[recipientId]);
+      if (actual > 0) {
+        addLedger(db, recipient, 'clawback', -actual,
+          'Referral earnings removed — ' +
+          (earner ? earner.name : 'referred user') +
+          (reason ? ' (' + reason + ')' : ''), now,
+          { referredId: referredId });
+      }
+      addNotification(db, recipient.id, 'Referral earnings removed',
+        actual + ' TK referral earnings from ' +
+        (earner ? earner.name : 'a referred user') +
+        ' were removed from your balance' +
+        (reason ? ' (' + reason + ')' : '') + '.', 'referral', now);
+      results.push({ userId: recipientId, due: due[recipientId],
+        deducted: actual });
+    });
+    return results;
+  }
+  // Same-device sweep: referral money already paid where the
+  // referred account used the referrer's device is taken back.
+  // Same-IP alone is NOT swept (carrier NAT shares IPs between
+  // real users); same-IP bonus/commission is already never paid.
+  function clawbackSameDeviceReferrals(db, now) {
+    var results = [];
+    db.referrals.forEach(function (r) {
+      var referred = findUser(db, r.referredId);
+      var referrer = findUser(db, r.referrerId);
+      var sameDevice = r.sameDevice || !!(referred && referrer &&
+        referred.signupDeviceHash && referrer.signupDeviceHash &&
+        referred.signupDeviceHash === referrer.signupDeviceHash);
+      if (!sameDevice) return;
+      if (!r.sameDevice) r.sameDevice = true;
+      clawbackReferralEarnings(db, r.referredId,
+        'same-device referral', now).forEach(function (x) {
+        results.push(x);
+      });
+    });
+    return results;
+  }
+
+  function setBanned(db, userId, banned, now) {
     var user = findUser(db, userId);
     if (!user) return fail('User not found.');
     user.banned = !!banned;
-    return ok({ user: user });
+    // Banning takes back the referral money this account
+    // generated for its referrer; unbanning does not restore it.
+    var clawback = banned
+      ? clawbackReferralEarnings(db, userId, 'banned account', now)
+      : [];
+    return ok({ user: user, clawback: clawback });
   }
 
   var NUMERIC_SETTINGS = ['referralBonus', 'refPlanBonus',
@@ -3852,7 +3942,7 @@
   }
 
   function validateDb(db) {
-    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12) &&
+    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12 || db.version === 13) &&
       Array.isArray(db.users) && Array.isArray(db.ledger) &&
       db.settings && Array.isArray(db.quizQuestions) && Array.isArray(db.adTasks) &&
       Array.isArray(db.ytTasks) && Array.isArray(db.withdraws) && Array.isArray(db.claims));
@@ -3910,6 +4000,8 @@
     adminSetPlan: adminSetPlan, adminSetUserCap: adminSetUserCap,
     adminResetPassword: adminResetPassword,
     adminAdjust: adminAdjust, credit: credit, setBanned: setBanned, updateSettings: updateSettings,
+    clawbackReferralEarnings: clawbackReferralEarnings,
+    clawbackSameDeviceReferrals: clawbackSameDeviceReferrals,
     upsertQuiz: upsertQuiz, deleteQuiz: deleteQuiz,
     upsertTask: upsertTask, deleteTask: deleteTask,
     upsertExtraTask: upsertExtraTask, deleteExtraTask: deleteExtraTask,
