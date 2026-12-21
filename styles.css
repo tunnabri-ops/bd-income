@@ -1254,3 +1254,22 @@ body.scrolled .brand .brand-sub{display:none}
   box-shadow:inset 4px 0 0 var(--gold,#c9971c)}
 .plan-lock-card .plan-ic{background:var(--gold-soft,#f7ecd2)}
 .plan-lock-card .plan-ic svg{stroke:var(--gold-ink,#8a6410)}
+
+/* v42: plan offer card on Home (Telegram card's old spot) */
+.plan-offer-card{
+  position:relative; padding-right:44px;
+  background:var(--green); border-color:var(--green); color:#fff;
+}
+.plan-offer-card .ic.plan-ic{background:rgba(255,255,255,.16)}
+.plan-offer-card .ic.plan-ic svg{stroke:#ffd76a}
+.plan-offers{display:flex; flex-wrap:wrap; gap:6px; margin-top:8px}
+.plan-offer{
+  background:rgba(255,255,255,.14); border:1px solid rgba(255,255,255,.25);
+  border-radius:999px; padding:4px 10px; font-size:14px; white-space:nowrap;
+}
+.plan-offer b{color:#ffd76a}
+.plan-offer-btn{flex:0 0 auto; white-space:nowrap}
+@media(max-width:520px){
+  .plan-offer-card .row{flex-wrap:wrap}
+  .plan-offer-btn{width:100%; justify-content:center; min-height:50px; font-size:16px}
+}

@@ -1508,6 +1508,21 @@
       '<button class="btn gold small-btn" data-action="go" data-view="plans">View plans</button>' +
       '</div></div>';
   }
+  // v42: plan offer card on Home (where the Telegram card was);
+  // the Telegram card now sits where the plan-lock card was.
+  function planOfferCard() {
+    return '<div class="card plan-offer-card">' +
+      '<img class="card-logo-badge" src="logo-192.png" alt=""><div class="row">' +
+      '<span class="ic plan-ic">' + ICONS.crown + '</span>' +
+      '<div class="grow"><h3 style="margin:0">Plan অফার — plan কিনে ইনকাম শুরু করো!</h3>' +
+      '<div class="plan-offers">' +
+      '<span class="plan-offer">২০০ টাকায় <b>৩০০ টাকা</b></span>' +
+      '<span class="plan-offer">৫০০ টাকায় <b>৮০০ টাকা</b></span>' +
+      '<span class="plan-offer">১,০০০ টাকায় <b>১,৮০০ টাকা</b></span>' +
+      '</div></div>' +
+      '<button class="btn gold plan-offer-btn" data-action="go" data-view="plans">View plans</button>' +
+      '</div></div>';
+  }
   function planCard() {
     var cur = currentPlan();
     var pending = S.planInfo && S.planInfo.pendingOrder;
@@ -1718,10 +1733,10 @@
       '</div><div class="small muted" style="margin-top:8px">Referral balance <b>' +
       money(S.referralBalance || 0) + '</b> • Plan / work balance <b>' +
       money(S.workBalance || 0) + '</b></div></div>';
-    html += telegramCard();
+    html += planOfferCard();
     html += birthdayCard();
     html += capLine();
-    html += planLockCard();
+    html += telegramCard();
     html += planCard();
     html += checkinMissionCard();
     html += '<h3 style="margin:4px 2px 10px">Today\'s earning tasks</h3><div class="earn-grid">' +
@@ -6045,7 +6060,7 @@
       swReloaded = true;
       location.reload();
     });
-    navigator.serviceWorker.register('sw.js?v=41').then(function (reg) {
+    navigator.serviceWorker.register('sw.js?v=42').then(function (reg) {
       reg.update().catch(function () {});
       document.addEventListener('visibilitychange', function () {
         if (!document.hidden) reg.update().catch(function () {});
