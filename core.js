@@ -2599,7 +2599,17 @@
     db.withdraws.push(w);
     addLedger(db, user, 'withdraw_request', -amount,
       'Withdraw request — ' + (method === 'recharge' ? 'Recharge ' + operator : method) + ' ' + w.number, now);
-    return ok({ withdraw: w, balance: user.balance });
+    // v43: one withdraw request ends the active plan at once
+    // (validity is 1 month, but a withdraw finishes it early).
+    // Earning locks until a new plan is bought. A rejected
+    // withdraw does NOT restore the plan. Referral-only
+    // withdraw without a plan is unaffected.
+    var planEnded = false;
+    if (activePlan(db, user, now)) {
+      user.planExpiresAt = new Date((now || Date.now()) - 1000).toISOString();
+      planEnded = true;
+    }
+    return ok({ withdraw: w, balance: user.balance, planEnded: planEnded });
   }
 
   function processWithdraw(db, withdrawId, approve, note, now) {
@@ -2615,6 +2625,7 @@
       else {
         addLedger(db, user, 'withdraw_refund', w.amount, 'Withdrawal cancelled — money refunded', now);
         // Restore the referral portion of the split (v35).
+        // v43: the plan that ended on request is NOT restored.
         user.referralBalance = Math.min(user.balance,
           round2((user.referralBalance || 0) + (w.referralAmount || 0)));
       }

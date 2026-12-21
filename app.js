@@ -1519,7 +1519,7 @@
       '<span class="plan-offer">২০০ টাকায় <b>৩০০ টাকা</b></span>' +
       '<span class="plan-offer">৫০০ টাকায় <b>৮০০ টাকা</b></span>' +
       '<span class="plan-offer">১,০০০ টাকায় <b>১,৮০০ টাকা</b></span>' +
-      '</div></div>' +
+      '</div><div class="small muted" style="margin-top:6px">মেয়াদ <b>১ মাস</b> (1 month) — withdraw করলেই plan-এর মেয়াদ শেষ</div></div>' +
       '<button class="btn gold plan-offer-btn" data-action="go" data-view="plans">View plans</button>' +
       '</div></div>';
   }
@@ -1573,7 +1573,9 @@
       '<b>extra bonus</b> added separately to your balance, and your daily task limits grow ' +
       '(Plus x1.5, Pro and above x3; daily earning limit up to ' +
       money(planDailyCap('proultraxd')) + '/day on Pro Ultra XD; quizzes ' + quizDailyLimitForPlan('free') +
-      ' free up to ' + quizDailyLimitForPlan('proultraxd') + ' on Pro Ultra XD). Duration <b>' + plural(days, 'day') + '</b>.' +
+      ' free up to ' + quizDailyLimitForPlan('proultraxd') + ' on Pro Ultra XD). Validity <b>1 month</b>' +
+      (days === 30 ? '' : ' (' + plural(days, 'day') + ')') +
+      ' — one withdraw ends the plan.' +
       '<br><b>' + currentPlanText() + '</b>' +
       (cur ? '' : ' — upgrade below for a bonus on every earning.') + '</p>' +
       (pending ? '<p style="margin:10px 0 0"><span class="badge gold">' +
@@ -1602,7 +1604,7 @@
         '<div class="row"><span class="ic plan-ic">' + ICONS.crown + '</span>' +
         '<h3 style="margin:0" class="grow">' + d.name + '</h3>' +
         (isCurrent ? '<span class="badge green">Current plan</span>' : '') + '</div>' +
-        '<div class="plan-price">' + money(price) + '<span class="plan-price-suffix">/' + plural(days, 'day') + '</span></div>' +
+        '<div class="plan-price">' + money(price) + '<span class="plan-price-suffix">/1 month</span></div>' +
         '<p class="small muted" style="margin:4px 0 12px">Extra <b>' + bonus + '% bonus</b> on every earning<br>' +
         '<b>' + plural(quizDailyLimitForPlan(d.id), 'quiz') + '</b> a day • daily task limits <b>x' +
         planMultFor(d.id) + '</b><br>' +
