@@ -257,6 +257,8 @@
   var authTab = 'login'; // login | register | forgot
   var forgotStep = 'email'; // email | code
   var forgotEmail = '';
+  var registerStep = 'form'; // form | code (v41 signup OTP)
+  var pendingRegister = null; // in memory only, never stored
   var authError = '', authNotice = '';
   var quizSession = null;     // {queue:[ids], index, answered, correctCount, earned, deadline, picked}
   var quizTimer = null, quizAdvanceTimer = null;
@@ -1110,6 +1112,35 @@
     return Promise.resolve();
   }
 
+  // v41: new accounts verify their email with a 6-digit code
+  // before the account is created. Supabase mode needs
+  // otpEnabled on (same Resend setup as forgot password);
+  // with it off, registration keeps the old direct flow.
+  function signupOtpOn() {
+    return !SUPABASE_MODE || !!S.settings.otpEnabled;
+  }
+  function requestSignupCode(input) {
+    pendingRegister = input;
+    if (SUPABASE_MODE) {
+      return sendOtpRequest({ action: 'signup_request',
+        name: input.name, phone: input.phone, email: input.email,
+        referralCode: input.referralCode })
+        .then(function () {
+          registerStep = 'code'; authError = '';
+          authNotice = 'We sent a 6-digit code to ' + input.email + '.';
+          render();
+        });
+    }
+    var res = C.requestSignupOtp(db, input.email, input.phone);
+    if (!res.ok) return Promise.reject(new Error(res.error));
+    saveLocalDb();
+    registerStep = 'code'; authError = '';
+    authNotice = 'Local preview only — your test code is ' +
+      res.code + '.';
+    render();
+    return Promise.resolve();
+  }
+
   /* ---------------- auth view ---------------- */
   function refLandingView(code) {
     return '<div class="auth-wrap"><div class="card center ref-landing">' +
@@ -1179,6 +1210,18 @@
         '<button class="btn block" type="submit">Log in</button></form>' +
         '<p class="small center mt"><button type="button" class="btn plain small-btn" data-action="auth-tab" data-tab="forgot">Forgot password?</button></p>' +
         '<p class="small muted center mt">No account? Create one from “New account” above.</p>';
+    } else if (registerStep === 'code' && pendingRegister) {
+      html += '<h3 style="margin:0 0 8px">Verify your email</h3>' +
+        '<p class="muted small">We sent a 6-digit code to ' +
+        '<b>' + esc(pendingRegister.email) + '</b>. ' +
+        'It works for 10 minutes.</p>' +
+        '<form data-form="register-verify">' +
+        '<label class="field">6-digit code<input type="text" name="code" required inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="123456"></label>' +
+        '<button class="btn block" type="submit">Verify and create account</button></form>' +
+        '<p class="small muted center mt">No code? ' +
+        '<button type="button" class="btn plain small-btn" data-action="signup-again">Send a new code</button></p>' +
+        '<p class="small muted center mt">' +
+        '<button type="button" class="btn plain small-btn" data-action="signup-back">Back to the form</button></p>';
     } else {
       html += '<form data-form="register">' +
         '<label class="field">Your name<input type="text" name="name" required autocomplete="name" placeholder="e.g. Md. Rahim Uddin"></label>' +
@@ -1190,7 +1233,9 @@
           '</span><input type="text" name="referralCode" value="' + esc(ref) +
           '" placeholder="Paste referral code here" autocomplete="off" style="text-transform:uppercase"></label>' +
         '<p style="margin:-6px 0 10px"><button type="button" class="btn plain small-btn" data-action="paste-ref">' + ICONS.copy + ' Paste referral code</button></p>' +
-        '<button class="btn block" type="submit">Create account</button></form>';
+        '<button class="btn block" type="submit">' +
+        (signupOtpOn() ? 'Send verification code' : 'Create account') +
+        '</button></form>';
     }
     html += '</div><p class="small muted center">Joining the Telegram channel after registration is mandatory.</p>' +
       apkDownloadCard() + '</div>';
@@ -4848,7 +4893,16 @@
     } else if (action === 'theme-toggle') toggleTheme(); else if (action === 'auth-tab') {
       authTab = el.getAttribute('data-tab'); authError = '';
       if (authTab === 'forgot') forgotStep = 'email';
+      if (authTab === 'register') registerStep = 'form';
       render();
+    } else if (action === 'signup-again') {
+      if (pendingRegister) {
+        requestSignupCode(pendingRegister).catch(function (e) {
+          authError = e.message; authNotice = ''; render();
+        });
+      }
+    } else if (action === 'signup-back') {
+      registerStep = 'form'; authError = ''; authNotice = ''; render();
     } else if (action === 'forgot-again') {
       requestForgotCode(forgotEmail).catch(function (e) {
         authError = e.message; authNotice = ''; render();
@@ -5312,7 +5366,11 @@
       var input = { name: get('name'), phone: get('phone'), email: get('email'),
         password: get('password'), referralCode: get('referralCode').toUpperCase() };
       if (input.password.length < 6) { authError = 'Enter a password of at least 6 characters.'; done(); render(); return; }
-      if (SUPABASE_MODE) {
+      if (signupOtpOn()) {
+        requestSignupCode(input).then(done, function (e) {
+          authError = e.message; authNotice = ''; done(); render();
+        });
+      } else if (SUPABASE_MODE) {
         deviceHash().then(function (dHash) {
         localStorage.setItem(PENDING_KEY, JSON.stringify({
           name: input.name, phone: input.phone,
@@ -5346,6 +5404,63 @@
           toast('Account created. Welcome!');
           refreshAndRender();
         });
+      }
+    } else if (kind === 'register-verify') {
+      var vCode = get('code');
+      var reg = pendingRegister;
+      if (!reg) {
+        registerStep = 'form'; authError = 'Please fill the form again.';
+        done(); render(); return;
+      }
+      var registerDone = function () {
+        pendingRegister = null; registerStep = 'form';
+        try { localStorage.removeItem('bd_income_ref'); }
+        catch (e) { /* ignore */ }
+        authError = ''; authNotice = ''; view = 'home';
+        toast('Account created. Welcome!');
+        refreshAndRender();
+      };
+      if (SUPABASE_MODE) {
+        deviceHash().then(function (dHash) {
+          return sendOtpRequest({ action: 'signup_verify',
+            name: reg.name, phone: reg.phone, email: reg.email,
+            password: reg.password, referralCode: reg.referralCode,
+            code: vCode, deviceHash: dHash });
+        }).then(function (data) {
+          done();
+          if (data && data.session) {
+            localStorage.setItem(SB_SESSION_KEY,
+              JSON.stringify(data.session));
+            registerDone();
+          } else {
+            pendingRegister = null; registerStep = 'form';
+            authTab = 'login'; authError = '';
+            authNotice = (data && data.notice) ||
+              'Account created. Please log in.';
+            render();
+          }
+        }).catch(function (e) {
+          authError = e.message; authNotice = ''; done(); render();
+        });
+      } else {
+        var vr = C.verifySignupOtp(db, reg.email, vCode);
+        if (!vr.ok) {
+          saveLocalDb();
+          authError = vr.error; authNotice = ''; done(); render();
+          return;
+        }
+        Promise.all([sha256(reg.password), deviceHash()])
+          .then(function (vals) {
+            var res = C.registerUser(db, { name: reg.name,
+              phone: reg.phone, email: reg.email,
+              passHash: vals[0], referralCode: reg.referralCode,
+              signupDeviceHash: vals[1] });
+            done();
+            if (!res.ok) { authError = res.error; render(); return; }
+            saveLocalDb();
+            localStorage.setItem(SESSION_KEY, res.user.id);
+            registerDone();
+          });
       }
     } else if (kind === 'login') {
       var idf = get('emailOrPhone'), password = get('password');
@@ -5930,7 +6045,7 @@
       swReloaded = true;
       location.reload();
     });
-    navigator.serviceWorker.register('sw.js?v=39').then(function (reg) {
+    navigator.serviceWorker.register('sw.js?v=41').then(function (reg) {
       reg.update().catch(function () {});
       document.addEventListener('visibilitychange', function () {
         if (!document.hidden) reg.update().catch(function () {});

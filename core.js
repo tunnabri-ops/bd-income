@@ -560,7 +560,7 @@
 
   function createDb() {
     return {
-      version: 14, settings: defaultSettings(), users: [], ledger: [],
+      version: 15, settings: defaultSettings(), users: [], ledger: [],
       referrals: [], claims: [], withdraws: [],
       quizQuestions: SEED_QUIZ.map(function (q, i) {
         return { id: 'quiz_' + (i + 1), question: q.question, options: q.options.slice(),
@@ -577,7 +577,7 @@
       supportTickets: [], luckyDraws: [],
       mathChallenges: [], memoryChallenges: [], planOrders: [],
       pushSubscriptions: [], pushQueue: [], pushConfig: { publicKey: '' },
-      passwordOtps: []
+      passwordOtps: [], signupOtps: []
     };
   }
 
@@ -665,7 +665,7 @@
      'visitTasks', 'articles', 'articleSessions', 'giftItems',
      'giftOrders', 'refContestAwards',
      'searchTasks', 'taskChallenges', 'polls', 'pollVotes',
-     'passwordOtps'
+     'passwordOtps', 'signupOtps'
     ].forEach(function (k) { if (!Array.isArray(db[k])) db[k] = []; });
     db.users.forEach(function (u) {
       if (!u.telegramVerifyCode) u.telegramVerifyCode = makeVerifyCode(db);
@@ -813,7 +813,7 @@
       });
       db.settings.balanceResetV39At = v39Stamp;
     }
-    db.version = 14;
+    db.version = 15;
     return db;
   }
 
@@ -3572,6 +3572,75 @@
     user.passHash = String(passHash);
     return ok({});
   }
+
+  // v41 email OTP on NEW account signup. Same rules as the
+  // forgot-password code: 10-minute expiry, 5 attempts, one
+  // request per minute, a new request replaces the old code.
+  // Local mode shows the code as a test code (no email here).
+  function requestSignupOtp(db, email, phone, now, rand) {
+    var clean = String(email || '').trim().toLowerCase();
+    if (!validEmail(clean)) return fail('Enter a valid email address.');
+    if (!Array.isArray(db.signupOtps)) db.signupOtps = [];
+    if (db.users.some(function (u) { return u.email === clean; })) {
+      return fail('An account with this email already exists. Please log in.');
+    }
+    if (phone && db.users.some(function (u) {
+      return u.phone === String(phone).trim();
+    })) {
+      return fail('An account with this mobile number already exists. Please log in.');
+    }
+    var nowMs = now || Date.now();
+    var recent = db.signupOtps.filter(function (o) {
+      return o.email === clean && !o.usedAt &&
+        nowMs - new Date(o.createdAt).getTime() < 60000;
+    });
+    if (recent.length) {
+      return fail('Please wait a minute before asking for a new code.');
+    }
+    var r = typeof rand === 'function' ? rand() : Math.random();
+    var code = String(100000 + Math.floor(
+      Math.min(0.999999, Math.max(0, r)) * 900000));
+    db.signupOtps = db.signupOtps.filter(function (o) {
+      return o.email !== clean || o.usedAt;
+    });
+    db.signupOtps.push({
+      id: uid('sotp'), email: clean,
+      codeHash: otpCodeHash('signup:' + clean, code), attempts: 0,
+      createdAt: new Date(nowMs).toISOString(),
+      expiresAt: new Date(nowMs + 10 * 60000).toISOString(),
+      usedAt: null
+    });
+    return ok({ sent: true, code: code,
+      expiresAt: new Date(nowMs + 10 * 60000).toISOString() });
+  }
+  function verifySignupOtp(db, email, code, now) {
+    var clean = String(email || '').trim().toLowerCase();
+    var row = (db.signupOtps || []).find(function (o) {
+      return o.email === clean && !o.usedAt;
+    });
+    if (!row) {
+      return fail('This code is not valid. Ask for a new code.');
+    }
+    var nowMs = now || Date.now();
+    if (new Date(row.expiresAt).getTime() <= nowMs) {
+      row.usedAt = new Date(nowMs).toISOString();
+      return fail('This code has expired. Ask for a new code.');
+    }
+    if (row.attempts >= 5) {
+      row.usedAt = new Date(nowMs).toISOString();
+      return fail('Too many wrong tries. Ask for a new code.');
+    }
+    if (row.codeHash !== otpCodeHash('signup:' + clean,
+        String(code || '').trim())) {
+      row.attempts += 1;
+      if (row.attempts >= 5) {
+        row.usedAt = new Date(nowMs).toISOString();
+      }
+      return fail('This code is not valid. Check the code and try again.');
+    }
+    row.usedAt = new Date(nowMs).toISOString();
+    return ok({});
+  }
   function adminResetDob(db, userId) {
     var user = findUser(db, userId);
     if (!user) return fail('User not found.');
@@ -4128,7 +4197,7 @@
   }
 
   function validateDb(db) {
-    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12 || db.version === 13 || db.version === 14) &&
+    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12 || db.version === 13 || db.version === 14 || db.version === 15) &&
       Array.isArray(db.users) && Array.isArray(db.ledger) &&
       db.settings && Array.isArray(db.quizQuestions) && Array.isArray(db.adTasks) &&
       Array.isArray(db.ytTasks) && Array.isArray(db.withdraws) && Array.isArray(db.claims));
@@ -4187,6 +4256,8 @@
     adminResetPassword: adminResetPassword,
     requestPasswordOtp: requestPasswordOtp,
     resetPasswordWithOtp: resetPasswordWithOtp,
+    requestSignupOtp: requestSignupOtp,
+    verifySignupOtp: verifySignupOtp,
     withdrawUnlockMs: withdrawUnlockMs,
     adminAdjust: adminAdjust, credit: credit, setBanned: setBanned, updateSettings: updateSettings,
     clawbackReferralEarnings: clawbackReferralEarnings,
