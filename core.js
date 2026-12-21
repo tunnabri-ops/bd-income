@@ -514,9 +514,26 @@
       planPlusBonusPercent: 10, planProBonusPercent: 25,
       planPremiumBonusPercent: 50, planUltraBonusPercent: 100,
       planProUltraBonusPercent: 150, planProUltraXdBonusPercent: 200,
-      dailyCapPlus: 150, dailyCapPro: 300, dailyCapPremium: 600,
-      dailyCapUltra: 1200, dailyCapProUltra: 1500,
-      dailyCapProUltraXd: 3500,
+      // v39: daily earning caps lowered so reaching the plan
+      // withdraw maximum takes about 15 days of task earning.
+      dailyCapPlus: 10, dailyCapPro: 20, dailyCapPremium: 40,
+      dailyCapUltra: 80, dailyCapProUltra: 100,
+      dailyCapProUltraXd: 233,
+      // v39: withdraw maximum per plan, separate from the
+      // daily earning cap above.
+      withdrawMaxPlus: 150, withdrawMaxPro: 300,
+      withdrawMaxPremium: 600, withdrawMaxUltra: 1200,
+      withdrawMaxProUltra: 1500, withdrawMaxProUltraXd: 3500,
+      // v39: withdraw opens 4 days after registration, and for
+      // existing users 4 days after the v39 go-live moment
+      // (withdrawUnlockAt, set by the migration / local upgrade;
+      // whichever is later wins). Referral withdraw too.
+      withdrawWaitDays: 4, withdrawUnlockAt: null,
+      balanceResetV39At: null,
+      // v39: email OTP forgot-password (Resend). Off until the
+      // owner configures the Resend key + send-otp function and
+      // turns this on in Admin -> Settings.
+      otpEnabled: false,
       planDurationDays: 30, planPaymentNumber: '', planPaymentMethod: 'bKash',
       planBkashNumber: '', planNagadNumber: '',
       dailyEarningCap: 100, withdrawMinAccountDays: 0,
@@ -543,7 +560,7 @@
 
   function createDb() {
     return {
-      version: 13, settings: defaultSettings(), users: [], ledger: [],
+      version: 14, settings: defaultSettings(), users: [], ledger: [],
       referrals: [], claims: [], withdraws: [],
       quizQuestions: SEED_QUIZ.map(function (q, i) {
         return { id: 'quiz_' + (i + 1), question: q.question, options: q.options.slice(),
@@ -559,7 +576,8 @@
       notifications: [], notificationReads: [], contestAwards: [],
       supportTickets: [], luckyDraws: [],
       mathChallenges: [], memoryChallenges: [], planOrders: [],
-      pushSubscriptions: [], pushQueue: [], pushConfig: { publicKey: '' }
+      pushSubscriptions: [], pushQueue: [], pushConfig: { publicKey: '' },
+      passwordOtps: []
     };
   }
 
@@ -629,6 +647,9 @@
            db.settings.requirePlanAfterFirstWithdraw === 1 ||
            db.settings.requirePlanAfterFirstWithdraw === '1' ||
            db.settings.requirePlanAfterFirstWithdraw === 'true');
+    db.settings.otpEnabled = db.settings.otpEnabled === true ||
+      db.settings.otpEnabled === 1 || db.settings.otpEnabled === '1' ||
+      db.settings.otpEnabled === 'true';
     db.settings.tickerText = String(db.settings.tickerText == null
       ? defaults.tickerText : db.settings.tickerText)
       .replace(/\s+/g, ' ').trim().slice(0, 300);
@@ -643,7 +664,8 @@
      'planOrders', 'pushSubscriptions', 'pushQueue',
      'visitTasks', 'articles', 'articleSessions', 'giftItems',
      'giftOrders', 'refContestAwards',
-     'searchTasks', 'taskChallenges', 'polls', 'pollVotes'
+     'searchTasks', 'taskChallenges', 'polls', 'pollVotes',
+     'passwordOtps'
     ].forEach(function (k) { if (!Array.isArray(db[k])) db[k] = []; });
     db.users.forEach(function (u) {
       if (!u.telegramVerifyCode) u.telegramVerifyCode = makeVerifyCode(db);
@@ -761,7 +783,37 @@
     // v38: one-time clawback of referral money already paid for
     // same-device referrals (markers make it idempotent).
     if (oldVersion < 13) clawbackSameDeviceReferrals(db);
-    db.version = 13;
+    // v39: one-time balance reset + slower earning + withdraw
+    // wait. Guarded by the balanceResetV39At marker so re-running
+    // the upgrade never resets balances twice.
+    if (oldVersion < 14 && !db.settings.balanceResetV39At) {
+      var v39Now = Date.now();
+      var v39Stamp = new Date(v39Now).toISOString();
+      db.settings.dailyCapPlus = 10; db.settings.dailyCapPro = 20;
+      db.settings.dailyCapPremium = 40; db.settings.dailyCapUltra = 80;
+      db.settings.dailyCapProUltra = 100;
+      db.settings.dailyCapProUltraXd = 233;
+      if (!db.settings.withdrawUnlockAt) {
+        db.settings.withdrawUnlockAt =
+          new Date(v39Now + 4 * 86400000).toISOString();
+      }
+      db.users.forEach(function (u) {
+        if (u.isAdmin) return; // owner account is excluded
+        var oldBalance = round2(u.balance || 0);
+        u.referralBalance = Math.min(20,
+          Math.max(0, round2(u.referralBalance || 0)));
+        u.balance = 20;
+        db.ledger.push({
+          id: uid('led'), userId: u.id, type: 'balance_reset',
+          amount: round2(20 - oldBalance), balanceAfter: 20,
+          note: 'Balance reset to 20 TK (v39 update)',
+          referredId: null, clawedBackAt: null,
+          createdAt: v39Stamp
+        });
+      });
+      db.settings.balanceResetV39At = v39Stamp;
+    }
+    db.version = 14;
     return db;
   }
 
@@ -821,8 +873,9 @@
   // Daily earning cap counts task earnings INCLUDING the plan and
   // campaign bonus paid on them, so a user's total task income for
   // the day never passes the cap. The cap itself scales with the
-  // plan (Free 100, Plus 150, Pro 300, Premium 600, Ultra 1200,
-  // Pro Ultra 1500, Pro Ultra XD 3500 TK/day). Referral bonus, commission,
+  // plan (Plus 10, Pro 20, Premium 40, Ultra 80, Pro Ultra 100,
+  // Pro Ultra XD 233 TK/day since v39; Free task earning needs a
+  // plan). Referral bonus, commission,
   // contest/lucky-draw/refcontest prizes, level, welcome, birthday
   // and admin adjustments are not task options and stay exempt.
   var CAP_TYPES = {
@@ -900,12 +953,12 @@
     return null;
   }
   var PLANS = [
-    { id: 'plus', name: 'Plus', priceKey: 'planPlusPrice', bonusKey: 'planPlusBonusPercent', capKey: 'dailyCapPlus', capDefault: 150 },
-    { id: 'pro', name: 'Pro', priceKey: 'planProPrice', bonusKey: 'planProBonusPercent', capKey: 'dailyCapPro', capDefault: 300 },
-    { id: 'premium', name: 'Premium', priceKey: 'planPremiumPrice', bonusKey: 'planPremiumBonusPercent', capKey: 'dailyCapPremium', capDefault: 600 },
-    { id: 'ultra', name: 'Ultra', priceKey: 'planUltraPrice', bonusKey: 'planUltraBonusPercent', capKey: 'dailyCapUltra', capDefault: 1200 },
-    { id: 'proultra', name: 'Pro Ultra', priceKey: 'planProUltraPrice', bonusKey: 'planProUltraBonusPercent', capKey: 'dailyCapProUltra', capDefault: 1500 },
-    { id: 'proultraxd', name: 'Pro Ultra XD', priceKey: 'planProUltraXdPrice', bonusKey: 'planProUltraXdBonusPercent', capKey: 'dailyCapProUltraXd', capDefault: 3500 }
+    { id: 'plus', name: 'Plus', priceKey: 'planPlusPrice', bonusKey: 'planPlusBonusPercent', capKey: 'dailyCapPlus', capDefault: 10, withdrawMaxKey: 'withdrawMaxPlus', withdrawMaxDefault: 150 },
+    { id: 'pro', name: 'Pro', priceKey: 'planProPrice', bonusKey: 'planProBonusPercent', capKey: 'dailyCapPro', capDefault: 20, withdrawMaxKey: 'withdrawMaxPro', withdrawMaxDefault: 300 },
+    { id: 'premium', name: 'Premium', priceKey: 'planPremiumPrice', bonusKey: 'planPremiumBonusPercent', capKey: 'dailyCapPremium', capDefault: 40, withdrawMaxKey: 'withdrawMaxPremium', withdrawMaxDefault: 600 },
+    { id: 'ultra', name: 'Ultra', priceKey: 'planUltraPrice', bonusKey: 'planUltraBonusPercent', capKey: 'dailyCapUltra', capDefault: 80, withdrawMaxKey: 'withdrawMaxUltra', withdrawMaxDefault: 1200 },
+    { id: 'proultra', name: 'Pro Ultra', priceKey: 'planProUltraPrice', bonusKey: 'planProUltraBonusPercent', capKey: 'dailyCapProUltra', capDefault: 100, withdrawMaxKey: 'withdrawMaxProUltra', withdrawMaxDefault: 1500 },
+    { id: 'proultraxd', name: 'Pro Ultra XD', priceKey: 'planProUltraXdPrice', bonusKey: 'planProUltraXdBonusPercent', capKey: 'dailyCapProUltraXd', capDefault: 233, withdrawMaxKey: 'withdrawMaxProUltraXd', withdrawMaxDefault: 3500 }
   ];
   function planDef(planId) {
     return PLANS.find(function (x) { return x.id === planId; }) || null;
@@ -945,12 +998,15 @@
     return a ? a.id : 'free';
   }
   // Daily earning cap per plan (TK/day, admin-editable settings):
-  // Free = dailyEarningCap (default 100, 0 = no cap), Plus 150,
-  // Pro 300, Premium 600, Ultra 1200, Pro Ultra 1500,
-  // Pro Ultra XD 3500. Plan/campaign bonus counts toward the cap
-  // and is trimmed at it. Daily task-count limits scale by
-  // cap/100, capped at x3 (Free x1, Plus x1.5, Pro and above x3).
-  // Quiz has its own per-plan settings (10/15/20/25/30/35/40).
+  // Plus 10, Pro 20, Premium 40, Ultra 80, Pro Ultra 100,
+  // Pro Ultra XD 233 (v39 -- reaching the plan withdraw maximum
+  // takes about 15 days). Free task earning needs a plan; the
+  // free value (dailyEarningCap) only matters if the owner turns
+  // the plan lock off. Plan/campaign bonus counts toward the cap
+  // and is trimmed at it. Daily task-count limits scale by the
+  // plan withdraw maximum /100, capped at x3 (Free x1, Plus x1.5,
+  // Pro and above x3), so lowering the daily cap did not shrink
+  // task counts. Quiz has its own per-plan settings.
   function planDailyCap(db, planId) {
     var base = round2(db.settings.dailyEarningCap);
     if (!(base > 0)) return 0;
@@ -963,8 +1019,8 @@
     var id = typeof plan === 'string' ? plan : plan && plan.id;
     var def = planDef(id);
     if (!def) return 1;
-    var cap = settings ? round2(settings[def.capKey]) : 0;
-    if (!(cap > 0)) cap = def.capDefault;
+    var cap = settings ? round2(settings[def.withdrawMaxKey]) : 0;
+    if (!(cap > 0)) cap = def.withdrawMaxDefault;
     return Math.min(3, Math.max(1, cap / 100));
   }
   // Effective daily limit for a base (free) limit. `user` may be a
@@ -1048,14 +1104,18 @@
         .slice().reverse()
     };
   }
-  // Withdraw limits for this user right now (v35). Minimum is
-  // settings.minWithdraw (default 20) for everyone, any time.
-  // Maximum follows the active plan (same numbers as the daily
-  // earning caps: Plus 150, Pro 300, Premium 600, Ultra 1200,
-  // Pro Ultra 1500, Pro Ultra XD 3500). Without a plan only the
-  // referral balance can be withdrawn, so the maximum is that
-  // balance. Referral money is always used first; the split is
-  // recorded on the withdraw request.
+  // Withdraw limits for this user right now. Minimum is
+  // settings.minWithdraw (default 20) for everyone. Maximum
+  // follows the active plan withdrawMax* settings (Plus 150,
+  // Pro 300, Premium 600, Ultra 1200, Pro Ultra 1500, Pro Ultra
+  // XD 3500 -- separate from the daily earning cap since v39).
+  // Without a plan only the referral balance can be withdrawn,
+  // so the maximum is that balance. Referral money is always
+  // used first; the split is recorded on the withdraw request.
+  // v39 wait: withdraw (referral money too) opens 4 days after
+  // registration and, for users who already existed at the v39
+  // update, 4 days after it (settings.withdrawUnlockAt);
+  // whichever moment is later wins.
   function referralBalanceOf(user) {
     if (!user) return 0;
     var v = round2(user.referralBalance);
@@ -1069,6 +1129,27 @@
     return { balance: total, referralBalance: referral,
       workBalance: round2(total - referral) };
   }
+  function withdrawUnlockMs(db, user) {
+    if (!user) return null;
+    var waitDays = db.settings.withdrawWaitDays == null
+      ? 4 : Math.max(0, Math.floor(Number(
+          db.settings.withdrawWaitDays)) || 0);
+    var unlock = 0;
+    if (waitDays > 0 && user.createdAt) {
+      var created = new Date(user.createdAt).getTime();
+      if (!isNaN(created)) {
+        unlock = Math.max(unlock, created + waitDays * 86400000);
+      }
+    }
+    if (db.settings.withdrawUnlockAt) {
+      var globalUnlock = new Date(
+        db.settings.withdrawUnlockAt).getTime();
+      if (!isNaN(globalUnlock)) {
+        unlock = Math.max(unlock, globalUnlock);
+      }
+    }
+    return unlock || null;
+  }
   function withdrawMinFor(db, userId, now) {
     var user = userId ? findUser(db, userId) : null;
     var plan = user ? activePlan(db, user, now) : null;
@@ -1076,10 +1157,15 @@
     var min = round2(db.settings.minWithdraw == null
       ? 20 : db.settings.minWithdraw);
     var def = plan ? planDef(plan.id) : null;
-    var planMax = def ? round2(db.settings[def.capKey]) : 0;
-    if (def && !(planMax > 0)) planMax = def.capDefault;
+    var planMax = def ? round2(db.settings[def.withdrawMaxKey]) : 0;
+    if (def && !(planMax > 0)) planMax = def.withdrawMaxDefault;
     var max = plan ? planMax : split.referralBalance;
+    var unlockMs = withdrawUnlockMs(db, user);
     return { minWithdrawForUser: min, maxWithdrawForUser: max,
+      withdrawUnlockAt: unlockMs
+        ? new Date(unlockMs).toISOString() : null,
+      withdrawLocked: !!(unlockMs &&
+        unlockMs > (now || Date.now())),
       hasWithdrawnBefore: db.withdraws.some(function (w) {
         return w.userId === userId &&
           (w.status === 'pending' || w.status === 'paid');
@@ -2467,11 +2553,17 @@
     }
     var amount = round2(input.amount);
     if (!(amount > 0)) return fail('Enter a valid amount.');
-    // v35: request any time (no account-age wait, no cooldown,
-    // no referral-count gate); one pending request at a time.
     // Minimum 20 (settings.minWithdraw). Maximum follows the
     // plan; without a plan only referral money can be taken.
+    // v39: withdraw opens 4 days after registration / the v39
+    // update (whichever is later), referral money included.
+    // One pending request at a time.
     var wdLimits = withdrawMinFor(db, userId, now);
+    if (wdLimits.withdrawLocked) {
+      return fail('Withdraw will open on ' +
+        String(wdLimits.withdrawUnlockAt).slice(0, 10) +
+        '. Please wait until then.');
+    }
     if (amount < wdLimits.minWithdrawForUser) {
       return fail('The minimum withdrawal amount is ' +
         wdLimits.minWithdrawForUser + ' TK.');
@@ -2775,7 +2867,10 @@
     'planPremiumBonusPercent', 'planUltraBonusPercent',
     'planProUltraBonusPercent', 'planProUltraXdBonusPercent',
     'dailyCapPlus', 'dailyCapPro', 'dailyCapPremium', 'dailyCapUltra',
-    'dailyCapProUltra', 'dailyCapProUltraXd', 'planDurationDays',
+    'dailyCapProUltra', 'dailyCapProUltraXd',
+    'withdrawMaxPlus', 'withdrawMaxPro', 'withdrawMaxPremium',
+    'withdrawMaxUltra', 'withdrawMaxProUltra',
+    'withdrawMaxProUltraXd', 'withdrawWaitDays', 'planDurationDays',
     'dailyEarningCap', 'withdrawMinAccountDays', 'withdrawMinReferrals',
     'withdrawCooldownDays', 'taskCooldownSeconds', 'quizWrongLimit',
     'refContestPrize1', 'refContestPrize2', 'refContestPrize3',
@@ -2844,6 +2939,11 @@
     }
     if (patch.campaignEnabled !== undefined) {
       clean.campaignEnabled = !!patch.campaignEnabled;
+    }
+    if (patch.otpEnabled !== undefined) {
+      clean.otpEnabled = patch.otpEnabled === true ||
+        patch.otpEnabled === 1 || patch.otpEnabled === '1' ||
+        patch.otpEnabled === 'true';
     }
     if (patch.requirePlanAfterFirstWithdraw !== undefined) {
       clean.requirePlanAfterFirstWithdraw =
@@ -3383,6 +3483,92 @@
     if (!passHash || String(passHash).length < 16) {
       return fail('Password must be at least 6 characters.');
     }
+    user.passHash = String(passHash);
+    return ok({});
+  }
+  // v39 email OTP forgot-password. Supabase mode sends the code
+  // by email (Resend, send-otp Edge Function) and verifies it
+  // server-side; the code is stored only as a hash there. Local
+  // mode has no email, so the code is returned to the app and
+  // shown as a test code (local preview only). Codes expire in
+  // 10 minutes, allow 5 attempts, and a new request replaces
+  // the old code. Unknown emails get the same generic answer.
+  function otpCodeHash(email, code) {
+    var text = String(email || '').toLowerCase() + ':' +
+      String(code || '');
+    var h1 = 5381, h2 = 52711;
+    for (var i = 0; i < text.length; i++) {
+      h1 = ((h1 * 33) ^ text.charCodeAt(i)) >>> 0;
+      h2 = ((h2 * 31) + text.charCodeAt(i)) >>> 0;
+    }
+    return h1.toString(16) + '-' + h2.toString(16);
+  }
+  function requestPasswordOtp(db, email, now, rand) {
+    var clean = String(email || '').trim().toLowerCase();
+    if (!validEmail(clean)) return fail('Enter a valid email address.');
+    if (!Array.isArray(db.passwordOtps)) db.passwordOtps = [];
+    var user = db.users.find(function (u) {
+      return u.email === clean;
+    }) || null;
+    if (!user || user.banned) return ok({ sent: true });
+    var nowMs = now || Date.now();
+    var recent = db.passwordOtps.filter(function (o) {
+      return o.userId === user.id && !o.usedAt &&
+        nowMs - new Date(o.createdAt).getTime() < 60000;
+    });
+    if (recent.length) {
+      return fail('Please wait a minute before asking for a new code.');
+    }
+    var r = typeof rand === 'function' ? rand() : Math.random();
+    var code = String(100000 + Math.floor(
+      Math.min(0.999999, Math.max(0, r)) * 900000));
+    db.passwordOtps = db.passwordOtps.filter(function (o) {
+      return o.userId !== user.id || o.usedAt;
+    });
+    db.passwordOtps.push({
+      id: uid('otp'), userId: user.id, email: clean,
+      codeHash: otpCodeHash(clean, code), attempts: 0,
+      createdAt: new Date(nowMs).toISOString(),
+      expiresAt: new Date(nowMs + 10 * 60000).toISOString(),
+      usedAt: null
+    });
+    // Local mode only: the app shows this as a test code.
+    return ok({ sent: true, code: code,
+      expiresAt: new Date(nowMs + 10 * 60000).toISOString() });
+  }
+  function resetPasswordWithOtp(db, email, code, passHash, now) {
+    var clean = String(email || '').trim().toLowerCase();
+    if (!validEmail(clean)) return fail('Enter a valid email address.');
+    if (!passHash || String(passHash).length < 16) {
+      return fail('Password must be at least 6 characters.');
+    }
+    var user = db.users.find(function (u) {
+      return u.email === clean;
+    }) || null;
+    var row = user && (db.passwordOtps || []).find(function (o) {
+      return o.userId === user.id && !o.usedAt;
+    });
+    if (!user || !row) {
+      return fail('This code is not valid. Ask for a new code.');
+    }
+    var nowMs = now || Date.now();
+    if (new Date(row.expiresAt).getTime() <= nowMs) {
+      row.usedAt = new Date(nowMs).toISOString();
+      return fail('This code has expired. Ask for a new code.');
+    }
+    if (row.attempts >= 5) {
+      row.usedAt = new Date(nowMs).toISOString();
+      return fail('Too many wrong tries. Ask for a new code.');
+    }
+    if (row.codeHash !== otpCodeHash(clean,
+        String(code || '').trim())) {
+      row.attempts += 1;
+      if (row.attempts >= 5) {
+        row.usedAt = new Date(nowMs).toISOString();
+      }
+      return fail('This code is not valid. Check the code and try again.');
+    }
+    row.usedAt = new Date(nowMs).toISOString();
     user.passHash = String(passHash);
     return ok({});
   }
@@ -3942,7 +4128,7 @@
   }
 
   function validateDb(db) {
-    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12 || db.version === 13) &&
+    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12 || db.version === 13 || db.version === 14) &&
       Array.isArray(db.users) && Array.isArray(db.ledger) &&
       db.settings && Array.isArray(db.quizQuestions) && Array.isArray(db.adTasks) &&
       Array.isArray(db.ytTasks) && Array.isArray(db.withdraws) && Array.isArray(db.claims));
@@ -3999,6 +4185,9 @@
     requestPlan: requestPlan, processPlanOrder: processPlanOrder,
     adminSetPlan: adminSetPlan, adminSetUserCap: adminSetUserCap,
     adminResetPassword: adminResetPassword,
+    requestPasswordOtp: requestPasswordOtp,
+    resetPasswordWithOtp: resetPasswordWithOtp,
+    withdrawUnlockMs: withdrawUnlockMs,
     adminAdjust: adminAdjust, credit: credit, setBanned: setBanned, updateSettings: updateSettings,
     clawbackReferralEarnings: clawbackReferralEarnings,
     clawbackSameDeviceReferrals: clawbackSameDeviceReferrals,

@@ -241,6 +241,7 @@
     puzzle: 'Daily puzzle', poll: 'Poll vote',
     refplan: 'Referral plan bonus', telegram: 'Telegram join bonus',
     clawback: 'Referral earnings removed',
+    balance_reset: 'Balance reset',
     withdraw_request: 'Withdraw request',
     withdraw_refund: 'Withdraw refund', admin_adjust: 'Admin adjustment'
   };
@@ -253,7 +254,9 @@
   var earnMenuOpen = false;   // three-dot category menu on the Earn page
   var adminTab = 'dashboard';
   var adminMenuOpen = false;  // "All sections" grid menu in admin panel
-  var authTab = 'login';
+  var authTab = 'login'; // login | register | forgot
+  var forgotStep = 'email'; // email | code
+  var forgotEmail = '';
   var authError = '', authNotice = '';
   var quizSession = null;     // {queue:[ids], index, answered, correctCount, earned, deadline, picked}
   var quizTimer = null, quizAdvanceTimer = null;
@@ -368,6 +371,8 @@
       tickets: me ? db.supportTickets.filter(function (t) { return t.userId === me.id; }).slice().reverse() : [],
       minWithdrawForUser: me ? C.withdrawMinFor(db, me.id).minWithdrawForUser : null,
       maxWithdrawForUser: me ? C.withdrawMinFor(db, me.id).maxWithdrawForUser : null,
+      withdrawUnlockAt: me ? C.withdrawMinFor(db, me.id).withdrawUnlockAt : null,
+      withdrawLocked: me ? C.withdrawMinFor(db, me.id).withdrawLocked : false,
       hasWithdrawnBefore: me ? C.withdrawMinFor(db, me.id).hasWithdrawnBefore : false,
       referralBalance: me ? C.balanceSplit(db, me.id).referralBalance : 0,
       workBalance: me ? C.balanceSplit(db, me.id).workBalance : 0,
@@ -578,6 +583,7 @@
       ledger: [], withdraws: [], referrals: [], claims: [],
       commissionTotal: 0, commission2Total: 0, tickets: [], luckyDraw: null,
       minWithdrawForUser: null, maxWithdrawForUser: null, hasWithdrawnBefore: false, planInfo: null,
+      withdrawUnlockAt: null, withdrawLocked: false,
       referralBalance: 0, workBalance: 0,
       planRequiredLock: false,
       effectiveDailyLimits: null, earnedToday: 0, dailyEarningCap: 0,
@@ -614,11 +620,11 @@
       }
       if (state.maxWithdrawForUser === undefined ||
           state.maxWithdrawForUser === null) {
-        var planCaps = { plus: ['dailyCapPlus', 150],
-          pro: ['dailyCapPro', 300], premium: ['dailyCapPremium', 600],
-          ultra: ['dailyCapUltra', 1200],
-          proultra: ['dailyCapProUltra', 1500],
-          proultraxd: ['dailyCapProUltraXd', 3500] };
+        var planCaps = { plus: ['withdrawMaxPlus', 150],
+          pro: ['withdrawMaxPro', 300], premium: ['withdrawMaxPremium', 600],
+          ultra: ['withdrawMaxUltra', 1200],
+          proultra: ['withdrawMaxProUltra', 1500],
+          proultraxd: ['withdrawMaxProUltraXd', 3500] };
         var capDef = planCaps[state.user.plan];
         var planActive = capDef && state.user.planExpiresAt &&
           new Date(state.user.planExpiresAt) > new Date();
@@ -626,6 +632,25 @@
           ? (Number(state.settings[capDef[0]]) > 0
               ? Number(state.settings[capDef[0]]) : capDef[1])
           : (state.referralBalance || 0);
+      }
+      if (state.withdrawUnlockAt === undefined) {
+        var waitDays = state.settings.withdrawWaitDays == null
+          ? 4 : Math.max(0, Math.floor(Number(
+              state.settings.withdrawWaitDays)) || 0);
+        var unlockMs = 0;
+        if (waitDays > 0 && state.user.createdAt) {
+          unlockMs = Math.max(unlockMs,
+            new Date(state.user.createdAt).getTime() +
+              waitDays * 86400000);
+        }
+        if (state.settings.withdrawUnlockAt) {
+          unlockMs = Math.max(unlockMs, new Date(
+            state.settings.withdrawUnlockAt).getTime());
+        }
+        state.withdrawUnlockAt = unlockMs
+          ? new Date(unlockMs).toISOString() : null;
+        state.withdrawLocked = !!(unlockMs &&
+          unlockMs > Date.now());
       }
       if (state.planRequiredLock === undefined) {
         var lockSetting = state.settings.requirePlanAfterFirstWithdraw;
@@ -682,6 +707,9 @@
           }
           if (ticker.tickerSpeed !== undefined) {
             S.settings.tickerSpeed = ticker.tickerSpeed;
+          }
+          if (ticker.otpEnabled !== undefined) {
+            S.settings.otpEnabled = ticker.otpEnabled;
           }
         }
       }).catch(function (err) {
@@ -1037,6 +1065,51 @@
     }).join('') + '</div>';
   }
 
+  /* ---------------- forgot password (email OTP) ---------------- */
+  // Supabase mode: the send-otp Edge Function emails the code
+  // via Resend and verifies it server-side. It only works after
+  // the owner sets the Resend key (README-BN.md) and turns
+  // otpEnabled on in Admin -> Settings.
+  function sendOtpRequest(payload) {
+    return fetch(CFG.SUPABASE_URL.replace(/\/$/, '') +
+      '/functions/v1/send-otp', {
+      method: 'POST',
+      headers: { 'apikey': CFG.SUPABASE_ANON_KEY,
+        'Authorization': 'Bearer ' + CFG.SUPABASE_ANON_KEY,
+        'Content-Type': 'application/json' },
+      body: JSON.stringify(payload)
+    }).then(function (res) {
+      return res.text().then(function (text) {
+        var data = null;
+        try { data = text ? JSON.parse(text) : null; } catch (e) { /* keep null */ }
+        if (!res.ok) {
+          throw new Error((data && data.error) ||
+            'Password reset is not available yet. Please contact support.');
+        }
+        return data;
+      });
+    });
+  }
+  function requestForgotCode(email) {
+    forgotEmail = email;
+    if (SUPABASE_MODE) {
+      return sendOtpRequest({ action: 'request', email: email })
+        .then(function () {
+          forgotStep = 'code'; authError = '';
+          authNotice = 'If this email has an account, a 6-digit code has been sent.';
+          render();
+        });
+    }
+    var res = C.requestPasswordOtp(db, email);
+    if (!res.ok) return Promise.reject(new Error(res.error));
+    saveLocalDb();
+    forgotStep = 'code'; authError = '';
+    authNotice = 'Local preview only — your test code is ' +
+      (res.code || '(no account with this email)') + '.';
+    render();
+    return Promise.resolve();
+  }
+
   /* ---------------- auth view ---------------- */
   function refLandingView(code) {
     return '<div class="auth-wrap"><div class="card center ref-landing">' +
@@ -1068,11 +1141,43 @@
         '<button data-action="auth-tab" data-tab="login" class="' + (authTab === 'login' ? 'active' : '') + '">Login</button>' +
         '<button data-action="auth-tab" data-tab="register" class="' + (authTab === 'register' ? 'active' : '') + '">New account</button>' +
       '</div>';
-    if (authTab === 'login') {
+    if (authTab === 'forgot') {
+      var otpOn = !SUPABASE_MODE || !!S.settings.otpEnabled;
+      html += '<h3 style="margin:0 0 8px">Forgot password</h3>';
+      if (!otpOn) {
+        html += '<p class="muted small">Password reset by email code ' +
+          'is not available yet. Please open a support ticket or ' +
+          'contact the admin to reset your password.</p>' +
+          '<button class="btn plain block" data-action="auth-tab" ' +
+          'data-tab="login">Back to login</button>';
+      } else if (forgotStep === 'code') {
+        html += '<p class="muted small">We sent a 6-digit code to ' +
+          '<b>' + esc(forgotEmail) + '</b>. It works for 10 minutes.</p>' +
+          '<form data-form="forgot-reset">' +
+          '<label class="field">Email<input type="email" name="email" required autocomplete="email" value="' +
+          esc(forgotEmail) + '"></label>' +
+          '<label class="field">6-digit code<input type="text" name="code" required inputmode="numeric" maxlength="6" autocomplete="one-time-code" placeholder="123456"></label>' +
+          '<label class="field">New password <span class="hint">(at least 6 characters)</span>' +
+          '<input type="password" name="password" required minlength="6" autocomplete="new-password" placeholder="••••••••"></label>' +
+          '<button class="btn block" type="submit">Set new password</button></form>' +
+          '<p class="small muted center mt">No code? ' +
+          '<button type="button" class="btn plain small-btn" data-action="forgot-again">Send a new code</button></p>';
+      } else {
+        html += '<p class="muted small">Enter your account email. ' +
+          'We will send a 6-digit code to set a new password.</p>' +
+          '<form data-form="forgot-request">' +
+          '<label class="field">Email<input type="email" name="email" required autocomplete="email" placeholder="you@example.com" value="' +
+          esc(forgotEmail) + '"></label>' +
+          '<button class="btn block" type="submit">Send code</button></form>' +
+          '<p class="small muted center mt">' +
+          '<button type="button" class="btn plain small-btn" data-action="auth-tab" data-tab="login">Back to login</button></p>';
+      }
+    } else if (authTab === 'login') {
       html += '<form data-form="login">' +
         '<label class="field">Email or mobile number<input type="text" name="emailOrPhone" required autocomplete="username" placeholder="you@example.com"></label>' +
         '<label class="field">Password<input type="password" name="password" required autocomplete="current-password" placeholder="••••••••"></label>' +
         '<button class="btn block" type="submit">Log in</button></form>' +
+        '<p class="small center mt"><button type="button" class="btn plain small-btn" data-action="auth-tab" data-tab="forgot">Forgot password?</button></p>' +
         '<p class="small muted center mt">No account? Create one from “New account” above.</p>';
     } else {
       html += '<form data-form="register">' +
@@ -1273,12 +1378,12 @@
       '</div></div></div>';
   }
   var PLAN_DEFS = [
-    { id: 'plus', name: 'Plus', priceKey: 'planPlusPrice', bonusKey: 'planPlusBonusPercent', capKey: 'dailyCapPlus', capDefault: 150, quizKey: 'quizDailyPlus' },
-    { id: 'pro', name: 'Pro', priceKey: 'planProPrice', bonusKey: 'planProBonusPercent', capKey: 'dailyCapPro', capDefault: 300, quizKey: 'quizDailyPro' },
-    { id: 'premium', name: 'Premium', priceKey: 'planPremiumPrice', bonusKey: 'planPremiumBonusPercent', capKey: 'dailyCapPremium', capDefault: 600, quizKey: 'quizDailyPremium' },
-    { id: 'ultra', name: 'Ultra', priceKey: 'planUltraPrice', bonusKey: 'planUltraBonusPercent', capKey: 'dailyCapUltra', capDefault: 1200, quizKey: 'quizDailyUltra' },
-    { id: 'proultra', name: 'Pro Ultra', priceKey: 'planProUltraPrice', bonusKey: 'planProUltraBonusPercent', capKey: 'dailyCapProUltra', capDefault: 1500, quizKey: 'quizDailyProUltra' },
-    { id: 'proultraxd', name: 'Pro Ultra XD', priceKey: 'planProUltraXdPrice', bonusKey: 'planProUltraXdBonusPercent', capKey: 'dailyCapProUltraXd', capDefault: 3500, quizKey: 'quizDailyProUltraXd' }
+    { id: 'plus', name: 'Plus', priceKey: 'planPlusPrice', bonusKey: 'planPlusBonusPercent', capKey: 'dailyCapPlus', capDefault: 10, withdrawMaxKey: 'withdrawMaxPlus', withdrawMaxDefault: 150, quizKey: 'quizDailyPlus' },
+    { id: 'pro', name: 'Pro', priceKey: 'planProPrice', bonusKey: 'planProBonusPercent', capKey: 'dailyCapPro', capDefault: 20, withdrawMaxKey: 'withdrawMaxPro', withdrawMaxDefault: 300, quizKey: 'quizDailyPro' },
+    { id: 'premium', name: 'Premium', priceKey: 'planPremiumPrice', bonusKey: 'planPremiumBonusPercent', capKey: 'dailyCapPremium', capDefault: 40, withdrawMaxKey: 'withdrawMaxPremium', withdrawMaxDefault: 600, quizKey: 'quizDailyPremium' },
+    { id: 'ultra', name: 'Ultra', priceKey: 'planUltraPrice', bonusKey: 'planUltraBonusPercent', capKey: 'dailyCapUltra', capDefault: 80, withdrawMaxKey: 'withdrawMaxUltra', withdrawMaxDefault: 1200, quizKey: 'quizDailyUltra' },
+    { id: 'proultra', name: 'Pro Ultra', priceKey: 'planProUltraPrice', bonusKey: 'planProUltraBonusPercent', capKey: 'dailyCapProUltra', capDefault: 100, withdrawMaxKey: 'withdrawMaxProUltra', withdrawMaxDefault: 1500, quizKey: 'quizDailyProUltra' },
+    { id: 'proultraxd', name: 'Pro Ultra XD', priceKey: 'planProUltraXdPrice', bonusKey: 'planProUltraXdBonusPercent', capKey: 'dailyCapProUltraXd', capDefault: 233, withdrawMaxKey: 'withdrawMaxProUltraXd', withdrawMaxDefault: 3500, quizKey: 'quizDailyProUltraXd' }
   ];
   function planName(planId) {
     var d = PLAN_DEFS.find(function (x) { return x.id === planId; });
@@ -1294,15 +1399,15 @@
     }
     return null;
   }
-  /* Daily task limits scale by plan cap/100 capped at x3 (free x1,
-     plus x1.5, pro and above x3, rounded up); settings hold the
-     free base values. State may provide effectiveDailyLimits;
-     otherwise compute from plan + settings. */
+  /* Daily task limits scale by plan withdraw maximum/100 capped
+     at x3 (free x1, plus x1.5, pro and above x3, rounded up);
+     settings hold the free base values. State may provide
+     effectiveDailyLimits; otherwise compute from plan. */
   function planMultFor(planId) {
     var d = PLAN_DEFS.find(function (x) { return x.id === planId; });
     if (!d) return 1;
-    var cap = Number(S.settings[d.capKey]);
-    if (!(cap > 0)) cap = d.capDefault;
+    var cap = Number(S.settings[d.withdrawMaxKey]);
+    if (!(cap > 0)) cap = d.withdrawMaxDefault;
     return Math.min(3, Math.max(1, cap / 100));
   }
   function planLimitMultiplier() {
@@ -1375,8 +1480,9 @@
       (cur ? 'View plans' : 'Get a plan') + '</button></div></div>';
   }
   // Daily earning limit for a plan id (admin-editable per plan:
-  // Free 100, Plus 150, Pro 300, Premium 600, Ultra 1200,
-  // Pro Ultra 1500, Pro Ultra XD 3500). Free cap 0 = no cap.
+  // Plus 10, Pro 20, Premium 40, Ultra 80, Pro Ultra 100,
+  // Pro Ultra XD 233 TK/day since v39). Free task earning needs
+  // a plan. The withdraw maximum is a separate per-plan value.
   function planDailyCap(planId) {
     var base = S.settings.dailyEarningCap == null ? 100
       : Number(S.settings.dailyEarningCap);
@@ -1391,6 +1497,12 @@
     return cap > 0 ? 'Daily earning limit <b>' + money(cap) + '/day</b>'
       : 'No daily earning limit';
   }
+  function planWithdrawMax(planId) {
+    var d = PLAN_DEFS.find(function (x) { return x.id === planId; });
+    if (!d) return 0;
+    var v = Number(S.settings[d.withdrawMaxKey]);
+    return v > 0 ? v : d.withdrawMaxDefault;
+  }
   function plansView() {
     var s = S.settings;
     var cur = currentPlan();
@@ -1399,8 +1511,7 @@
     var html = '<h2 style="margin:2px 2px 12px">Plans</h2>' +
       '<div class="card"><p class="muted" style="margin:0">With an active plan, every earning task gets an ' +
       '<b>extra bonus</b> added separately to your balance, and your daily task limits grow ' +
-      '(Plus x1.5, Pro and above x3; daily earning limit ' +
-      money(planDailyCap('free')) + '/day on Free, up to ' +
+      '(Plus x1.5, Pro and above x3; daily earning limit up to ' +
       money(planDailyCap('proultraxd')) + '/day on Pro Ultra XD; quizzes ' + quizDailyLimitForPlan('free') +
       ' free up to ' + quizDailyLimitForPlan('proultraxd') + ' on Pro Ultra XD). Duration <b>' + plural(days, 'day') + '</b>.' +
       '<br><b>' + currentPlanText() + '</b>' +
@@ -1419,7 +1530,8 @@
       '<span class="plan-price-suffix">/forever</span></div>' +
       '<p class="small muted" style="margin:4px 0 12px">No extra bonus<br>' +
       '<b>' + plural(quizDailyLimitForPlan('free'), 'quiz') +
-      '</b> a day • daily task limits <b>x1</b><br>' + planCapText('free') + '</p>' +
+      '</b> a day • daily task limits <b>x1</b><br>' +
+      'Buy any plan to start earning.</p>' +
       '<button class="btn plain block" disabled>' +
       (!cur ? 'Current plan: Free' : 'Free plan') + '</button></div>';
     html += PLAN_DEFS.map(function (d) {
@@ -1434,7 +1546,8 @@
         '<p class="small muted" style="margin:4px 0 12px">Extra <b>' + bonus + '% bonus</b> on every earning<br>' +
         '<b>' + plural(quizDailyLimitForPlan(d.id), 'quiz') + '</b> a day • daily task limits <b>x' +
         planMultFor(d.id) + '</b><br>' +
-        planCapText(d.id) + '</p>' +
+        planCapText(d.id) + '<br>Maximum withdraw <b>' +
+        money(planWithdrawMax(d.id)) + '</b></p>' +
         '<button class="btn plan-buy-btn ' + (selectedPlan === d.id ? 'plain' : '') + ' block" data-action="plan-select" data-plan="' + d.id + '"' +
         (pending ? ' disabled' : '') + '>' +
         (isCurrent ? 'Extend ' + d.name : 'Get ' + d.name) + '</button></div>';
@@ -2737,20 +2850,26 @@
     // get the browser error "Minimum value (20) must be less
     // than maximum value (0)". Block the form with clear text
     // instead, and only set a max attribute when it is valid.
-    var wdBlocked = wdMax != null && wdMax < wdShownMin;
-    var wdBlockedText = !wdBlocked ? ''
+    var wdLocked = !!S.withdrawLocked;
+    var wdUnlockDate = S.withdrawUnlockAt
+      ? String(S.withdrawUnlockAt).slice(0, 10) : '';
+    var wdBlocked = wdLocked || (wdMax != null && wdMax < wdShownMin);
+    var wdBlockedText = wdLocked
+      ? 'Withdraw will open on ' + wdUnlockDate +
+        '. Please wait until then.'
+      : !wdBlocked ? ''
       : wdPlan ? 'Maximum withdraw for your plan is below the minimum.'
       : (u.balance || 0) >= wdShownMin ? 'Buy any plan to withdraw.'
       : 'You need at least ' + money(wdShownMin) +
         ' referral balance to withdraw without a plan.';
     html += '<div class="card" style="position:relative"><img class="card-logo-badge" src="logo-192.png" alt=""><h3>Withdraw money</h3>' +
       '<p class="muted small">Minimum withdraw <b>' + money(wdShownMin) + '</b>' +
-      (wdMax != null && !wdBlocked
+      (wdMax != null && wdMax >= wdShownMin
         ? ' • Maximum <b>' + money(wdMax) + '</b>' +
           (wdPlan ? ' (' + planName(wdPlan.plan) + ' plan)'
             : ' (referral balance only — buy a plan to withdraw work earnings)')
         : '') +
-      '. Request any time; referral money is used first.</p>' +
+      '. Referral money is used first.</p>' +
       (wdBlocked
         ? '<p class="small" style="font-weight:700">' +
           esc(wdBlockedText) + '</p>'
@@ -3751,7 +3870,7 @@
         ' step="' + (step || 'any') + '" required></label>';
     }
     return '<div class="card admin-settings"><h3>App settings</h3>' +
-      '<p class="muted small">Daily task limits below are the Free-plan (base) values — plan users get more (Plus x1.5, Pro and above x3, rounded up). Quiz and the daily earning cap have per-plan values below; the cap includes plan/campaign bonus (Free 100, Plus 150, Pro 300, Premium 600, Ultra 1200, Pro Ultra 1500, Pro Ultra XD 3500 TK/day).</p>' +
+      '<p class="muted small">Daily task limits below are the Free-plan (base) values — plan users get more (Plus x1.5, Pro and above x3, rounded up). Quiz and the daily earning cap have per-plan values below; the cap includes plan/campaign bonus (Plus 10, Pro 20, Premium 40, Ultra 80, Pro Ultra 100, Pro Ultra XD 233 TK/day; withdraw maximum per plan is separate).</p>' +
       '<form data-form="settings">' +
       '<details class="admin-settings-section" open>' +
       '<summary>Rewards, limits, contests and plan prices</summary>' +
@@ -3813,12 +3932,23 @@
       numField('planProUltraBonusPercent', 'Pro Ultra plan bonus (%)', s.planProUltraBonusPercent == null ? 150 : s.planProUltraBonusPercent) +
       numField('planProUltraXdPrice', 'Pro Ultra XD plan price (৳)', s.planProUltraXdPrice == null ? 2000 : s.planProUltraXdPrice) +
       numField('planProUltraXdBonusPercent', 'Pro Ultra XD plan bonus (%)', s.planProUltraXdBonusPercent == null ? 200 : s.planProUltraXdBonusPercent) +
-      numField('dailyCapPlus', 'Daily earning limit — Plus (৳/day)', s.dailyCapPlus == null ? 150 : s.dailyCapPlus) +
-      numField('dailyCapPro', 'Daily earning limit — Pro (৳/day)', s.dailyCapPro == null ? 300 : s.dailyCapPro) +
-      numField('dailyCapPremium', 'Daily earning limit — Premium (৳/day)', s.dailyCapPremium == null ? 600 : s.dailyCapPremium) +
-      numField('dailyCapUltra', 'Daily earning limit — Ultra (৳/day)', s.dailyCapUltra == null ? 1200 : s.dailyCapUltra) +
-      numField('dailyCapProUltra', 'Daily earning limit — Pro Ultra (৳/day)', s.dailyCapProUltra == null ? 1500 : s.dailyCapProUltra) +
-      numField('dailyCapProUltraXd', 'Daily earning limit — Pro Ultra XD (৳/day)', s.dailyCapProUltraXd == null ? 3500 : s.dailyCapProUltraXd) +
+      numField('dailyCapPlus', 'Daily earning limit — Plus (৳/day)', s.dailyCapPlus == null ? 10 : s.dailyCapPlus) +
+      numField('dailyCapPro', 'Daily earning limit — Pro (৳/day)', s.dailyCapPro == null ? 20 : s.dailyCapPro) +
+      numField('dailyCapPremium', 'Daily earning limit — Premium (৳/day)', s.dailyCapPremium == null ? 40 : s.dailyCapPremium) +
+      numField('dailyCapUltra', 'Daily earning limit — Ultra (৳/day)', s.dailyCapUltra == null ? 80 : s.dailyCapUltra) +
+      numField('dailyCapProUltra', 'Daily earning limit — Pro Ultra (৳/day)', s.dailyCapProUltra == null ? 100 : s.dailyCapProUltra) +
+      numField('dailyCapProUltraXd', 'Daily earning limit — Pro Ultra XD (৳/day)', s.dailyCapProUltraXd == null ? 233 : s.dailyCapProUltraXd) +
+      numField('withdrawMaxPlus', 'Maximum withdraw — Plus (৳)', s.withdrawMaxPlus == null ? 150 : s.withdrawMaxPlus) +
+      numField('withdrawMaxPro', 'Maximum withdraw — Pro (৳)', s.withdrawMaxPro == null ? 300 : s.withdrawMaxPro) +
+      numField('withdrawMaxPremium', 'Maximum withdraw — Premium (৳)', s.withdrawMaxPremium == null ? 600 : s.withdrawMaxPremium) +
+      numField('withdrawMaxUltra', 'Maximum withdraw — Ultra (৳)', s.withdrawMaxUltra == null ? 1200 : s.withdrawMaxUltra) +
+      numField('withdrawMaxProUltra', 'Maximum withdraw — Pro Ultra (৳)', s.withdrawMaxProUltra == null ? 1500 : s.withdrawMaxProUltra) +
+      numField('withdrawMaxProUltraXd', 'Maximum withdraw — Pro Ultra XD (৳)', s.withdrawMaxProUltraXd == null ? 3500 : s.withdrawMaxProUltraXd) +
+      numField('withdrawWaitDays', 'Withdraw wait after registration (days)', s.withdrawWaitDays == null ? 4 : s.withdrawWaitDays, '1') +
+      '<label class="field">Email OTP forgot password <span class="hint">(turn on only after the Resend key and send-otp function are set up — see README-BN.md)</span>' +
+      '<select name="otpEnabled">' +
+      '<option value="0"' + (s.otpEnabled ? '' : ' selected') + '>Off — not set up yet</option>' +
+      '<option value="1"' + (s.otpEnabled ? ' selected' : '') + '>On — send OTP by email</option></select></label>' +
       numField('planDurationDays', 'Plan duration (days)', s.planDurationDays == null ? 30 : s.planDurationDays, '1') +
       numField('dailyEarningCap', 'Daily earning limit — Free (৳/day) — 0 means no cap', s.dailyEarningCap == null ? 100 : s.dailyEarningCap) +
       numField('taskCooldownSeconds', 'Gap between tasks (seconds) — 0 turns off', s.taskCooldownSeconds == null ? 10 : s.taskCooldownSeconds, '1') +
@@ -4716,7 +4846,13 @@
       clearTimeout(memoryTimer); memorySession = null; render();
       window.scrollTo(0, 0);
     } else if (action === 'theme-toggle') toggleTheme(); else if (action === 'auth-tab') {
-      authTab = el.getAttribute('data-tab'); authError = ''; render();
+      authTab = el.getAttribute('data-tab'); authError = '';
+      if (authTab === 'forgot') forgotStep = 'email';
+      render();
+    } else if (action === 'forgot-again') {
+      requestForgotCode(forgotEmail).catch(function (e) {
+        authError = e.message; authNotice = ''; render();
+      });
     } else if (action === 'ref-download') {
       copyText(el.getAttribute('data-text') || storedRefCode(),
         'Referral code copied - paste it in the app');
@@ -5233,6 +5369,42 @@
           authError = ''; view = 'home'; refreshAndRender();
         });
       }
+    } else if (kind === 'forgot-request') {
+      var fEmail = get('email').toLowerCase();
+      if (!C.validEmail(fEmail)) {
+        authError = 'Enter a valid email address.'; done(); render(); return;
+      }
+      requestForgotCode(fEmail).then(done, function (e) {
+        authError = e.message; authNotice = ''; done(); render();
+      });
+    } else if (kind === 'forgot-reset') {
+      var rEmail = get('email').toLowerCase();
+      var rCode = get('code'), rPassword = get('password');
+      if (rPassword.length < 6) {
+        authError = 'Enter a password of at least 6 characters.';
+        done(); render(); return;
+      }
+      var forgotDone = function () {
+        authTab = 'login'; forgotStep = 'email'; authError = '';
+        authNotice = 'Password changed. Log in with your new password.';
+        done(); render();
+      };
+      if (SUPABASE_MODE) {
+        sendOtpRequest({ action: 'reset', email: rEmail,
+          code: rCode, password: rPassword })
+          .then(forgotDone, function (e) {
+            authError = e.message; authNotice = ''; done(); render();
+          });
+      } else {
+        sha256(rPassword).then(function (hash) {
+          var rr = C.resetPasswordWithOtp(db, rEmail, rCode, hash);
+          if (!rr.ok) {
+            authError = rr.error; authNotice = ''; done(); render();
+            return;
+          }
+          saveLocalDb(); forgotDone();
+        });
+      }
     } else if (kind === 'admin-login') {
       sha256(get('password')).then(function (hash) {
         done();
@@ -5291,6 +5463,14 @@
         dailyCapUltra: Number(get('dailyCapUltra')),
         dailyCapProUltra: Number(get('dailyCapProUltra')),
         dailyCapProUltraXd: Number(get('dailyCapProUltraXd')),
+        withdrawMaxPlus: Number(get('withdrawMaxPlus')),
+        withdrawMaxPro: Number(get('withdrawMaxPro')),
+        withdrawMaxPremium: Number(get('withdrawMaxPremium')),
+        withdrawMaxUltra: Number(get('withdrawMaxUltra')),
+        withdrawMaxProUltra: Number(get('withdrawMaxProUltra')),
+        withdrawMaxProUltraXd: Number(get('withdrawMaxProUltraXd')),
+        withdrawWaitDays: Number(get('withdrawWaitDays')),
+        otpEnabled: get('otpEnabled') === '1',
         planDurationDays: Number(get('planDurationDays')),
         planBkashNumber: get('planBkashNumber'),
         planNagadNumber: get('planNagadNumber'),
@@ -5750,7 +5930,7 @@
       swReloaded = true;
       location.reload();
     });
-    navigator.serviceWorker.register('sw.js?v=38').then(function (reg) {
+    navigator.serviceWorker.register('sw.js?v=39').then(function (reg) {
       reg.update().catch(function () {});
       document.addEventListener('visibilitychange', function () {
         if (!document.hidden) reg.update().catch(function () {});
