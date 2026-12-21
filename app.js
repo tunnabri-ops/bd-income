@@ -1519,7 +1519,7 @@
       '<span class="plan-offer">২০০ টাকায় <b>৩০০ টাকা</b></span>' +
       '<span class="plan-offer">৫০০ টাকায় <b>৮০০ টাকা</b></span>' +
       '<span class="plan-offer">১,০০০ টাকায় <b>১,৮০০ টাকা</b></span>' +
-      '</div><div class="small muted" style="margin-top:6px">মেয়াদ <b>১ মাস</b> (1 month) — withdraw করলেই plan-এর মেয়াদ শেষ</div></div>' +
+      '</div><div class="small muted" style="margin-top:6px">মেয়াদ <b>১ মাস</b> (1 month)</div></div>' +
       '<button class="btn gold plan-offer-btn" data-action="go" data-view="plans">View plans</button>' +
       '</div></div>';
   }
@@ -1575,7 +1575,7 @@
       money(planDailyCap('proultraxd')) + '/day on Pro Ultra XD; quizzes ' + quizDailyLimitForPlan('free') +
       ' free up to ' + quizDailyLimitForPlan('proultraxd') + ' on Pro Ultra XD). Validity <b>1 month</b>' +
       (days === 30 ? '' : ' (' + plural(days, 'day') + ')') +
-      ' — one withdraw ends the plan.' +
+      '.' +
       '<br><b>' + currentPlanText() + '</b>' +
       (cur ? '' : ' — upgrade below for a bonus on every earning.') + '</p>' +
       (pending ? '<p style="margin:10px 0 0"><span class="badge gold">' +
