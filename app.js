@@ -376,6 +376,7 @@
       withdrawUnlockAt: me ? C.withdrawMinFor(db, me.id).withdrawUnlockAt : null,
       withdrawLocked: me ? C.withdrawMinFor(db, me.id).withdrawLocked : false,
       hasWithdrawnBefore: me ? C.withdrawMinFor(db, me.id).hasWithdrawnBefore : false,
+      referralWithdrawUsed: me ? C.withdrawMinFor(db, me.id).referralWithdrawUsed : false,
       referralBalance: me ? C.balanceSplit(db, me.id).referralBalance : 0,
       workBalance: me ? C.balanceSplit(db, me.id).workBalance : 0,
       planInfo: me ? C.planInfo(db, me.id) : null,
@@ -585,7 +586,7 @@
       ledger: [], withdraws: [], referrals: [], claims: [],
       commissionTotal: 0, commission2Total: 0, tickets: [], luckyDraw: null,
       minWithdrawForUser: null, maxWithdrawForUser: null, hasWithdrawnBefore: false, planInfo: null,
-      withdrawUnlockAt: null, withdrawLocked: false,
+      withdrawUnlockAt: null, withdrawLocked: false, referralWithdrawUsed: false,
       referralBalance: 0, workBalance: 0,
       planRequiredLock: false,
       effectiveDailyLimits: null, earnedToday: 0, dailyEarningCap: 0,
@@ -2921,7 +2922,7 @@
         '. Please wait until then.'
       : !wdBlocked ? ''
       : wdPlan ? 'Maximum withdraw for your plan is below the minimum.'
-      : (u.balance || 0) >= wdShownMin ? 'Buy any plan to withdraw.'
+      : (S.referralWithdrawUsed || (u.balance || 0) >= wdShownMin) ? 'Buy any plan to withdraw.'
       : 'You need at least ' + money(wdShownMin) +
         ' referral balance to withdraw without a plan.';
     html += '<div class="card" style="position:relative"><img class="card-logo-badge" src="logo-192.png" alt=""><h3>Withdraw money</h3>' +

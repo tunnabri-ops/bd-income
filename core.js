@@ -1150,6 +1150,16 @@
     }
     return unlock || null;
   }
+  // v45: referral money can be withdrawn without a plan only
+  // once. A paid or pending withdraw that included referral
+  // money counts as used; a rejected one frees the retry.
+  function referralWithdrawUsed(db, userId) {
+    return db.withdraws.some(function (w) {
+      var ref = w.referralAmount == null ? w.amount : w.referralAmount;
+      return w.userId === userId && ref > 0 &&
+        (w.status === 'paid' || w.status === 'pending');
+    });
+  }
   function withdrawMinFor(db, userId, now) {
     var user = userId ? findUser(db, userId) : null;
     var plan = user ? activePlan(db, user, now) : null;
@@ -1159,7 +1169,8 @@
     var def = plan ? planDef(plan.id) : null;
     var planMax = def ? round2(db.settings[def.withdrawMaxKey]) : 0;
     if (def && !(planMax > 0)) planMax = def.withdrawMaxDefault;
-    var max = plan ? planMax : split.referralBalance;
+    var refUsed = referralWithdrawUsed(db, userId);
+    var max = plan ? planMax : (refUsed ? 0 : split.referralBalance);
     var unlockMs = withdrawUnlockMs(db, user);
     return { minWithdrawForUser: min, maxWithdrawForUser: max,
       withdrawUnlockAt: unlockMs
@@ -1172,6 +1183,7 @@
       }),
       referralBalance: split.referralBalance,
       workBalance: split.workBalance,
+      referralWithdrawUsed: refUsed,
       withdrawPlan: plan ? plan.id : 'free' };
   }
   var RECHARGE_OPERATORS = ['Grameenphone', 'Banglalink', 'Robi', 'Airtel', 'Teletalk'];
@@ -2569,6 +2581,10 @@
         wdLimits.minWithdrawForUser + ' TK.');
     }
     if (amount > user.balance) return fail('You do not have that much in your balance. Your balance is ' + user.balance + ' TK.');
+    if (wdLimits.withdrawPlan === 'free' &&
+        wdLimits.referralWithdrawUsed) {
+      return fail('Buy any plan to withdraw.');
+    }
     if (wdLimits.withdrawPlan === 'free' &&
         amount > wdLimits.referralBalance) {
       return fail('Without a plan you can withdraw only your referral balance (' +
