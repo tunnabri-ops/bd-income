@@ -1527,9 +1527,12 @@
       '<span class="ic plan-ic">' + ICONS.crown + '</span>' +
       '<div class="grow"><h3 style="margin:0">Plan অফার — plan কিনে ইনকাম শুরু করো!</h3>' +
       '<div class="plan-offers">' +
-      '<span class="plan-offer">২০০ টাকায় <b>৩০০ টাকা</b></span>' +
-      '<span class="plan-offer">৫০০ টাকায় <b>৮০০ টাকা</b></span>' +
-      '<span class="plan-offer">১,০০০ টাকায় <b>১,৮০০ টাকা</b></span>' +
+      '<span class="plan-offer">৯৯ টাকায় <b>১৫০ টাকা</b></span>' +
+      '<span class="plan-offer">১৯৯ টাকায় <b>৩০০ টাকা</b></span>' +
+      '<span class="plan-offer">৩৯৯ টাকায় <b>৬০০ টাকা</b></span>' +
+      '<span class="plan-offer">৭৯৯ টাকায় <b>১,২০০ টাকা</b></span>' +
+      '<span class="plan-offer">৯৯৯ টাকায় <b>১,৫০০ টাকা</b></span>' +
+      '<span class="plan-offer">২,০০০ টাকায় <b>৩,৫০০ টাকা</b></span>' +
       '</div><div class="small muted" style="margin-top:6px">মেয়াদ <b>১ মাস</b> (1 month)</div></div>' +
       '<button class="btn gold plan-offer-btn" data-action="go" data-view="plans">View plans</button>' +
       '</div></div>';
