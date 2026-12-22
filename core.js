@@ -1172,7 +1172,12 @@
     var refUsed = referralWithdrawUsed(db, userId);
     var max = plan ? planMax : (refUsed ? 0 : split.referralBalance);
     var unlockMs = withdrawUnlockMs(db, user);
-    return { minWithdrawForUser: min, maxWithdrawForUser: max,
+    // v46: with an active plan the withdraw amount is EXACTLY
+    // the plan amount (Plus 150 ... XD 3500), not 1 TK more
+    // or less. Without a plan, referral-only min 20 as before.
+    return { minWithdrawForUser: plan ? planMax : min,
+      maxWithdrawForUser: max,
+      exactWithdrawAmount: plan ? planMax : null,
       withdrawUnlockAt: unlockMs
         ? new Date(unlockMs).toISOString() : null,
       withdrawLocked: !!(unlockMs &&
@@ -2575,6 +2580,11 @@
       return fail('Withdraw will open on ' +
         String(wdLimits.withdrawUnlockAt).slice(0, 10) +
         '. Please wait until then.');
+    }
+    if (wdLimits.exactWithdrawAmount != null &&
+        amount !== wdLimits.exactWithdrawAmount) {
+      return fail('Withdraw amount must be exactly ' +
+        wdLimits.exactWithdrawAmount + ' TK for your plan.');
     }
     if (amount < wdLimits.minWithdrawForUser) {
       return fail('The minimum withdrawal amount is ' +

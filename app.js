@@ -373,6 +373,7 @@
       tickets: me ? db.supportTickets.filter(function (t) { return t.userId === me.id; }).slice().reverse() : [],
       minWithdrawForUser: me ? C.withdrawMinFor(db, me.id).minWithdrawForUser : null,
       maxWithdrawForUser: me ? C.withdrawMinFor(db, me.id).maxWithdrawForUser : null,
+      exactWithdrawAmount: me ? C.withdrawMinFor(db, me.id).exactWithdrawAmount : null,
       withdrawUnlockAt: me ? C.withdrawMinFor(db, me.id).withdrawUnlockAt : null,
       withdrawLocked: me ? C.withdrawMinFor(db, me.id).withdrawLocked : false,
       hasWithdrawnBefore: me ? C.withdrawMinFor(db, me.id).hasWithdrawnBefore : false,
@@ -635,6 +636,15 @@
           ? (Number(state.settings[capDef[0]]) > 0
               ? Number(state.settings[capDef[0]]) : capDef[1])
           : (state.referralBalance || 0);
+      }
+      if (state.exactWithdrawAmount === undefined) {
+        var planCaps2 = { plus: 150, pro: 300, premium: 600,
+          ultra: 1200, proultra: 1500, proultraxd: 3500 };
+        var exactActive = planCaps2[state.user.plan] &&
+          state.user.planExpiresAt &&
+          new Date(state.user.planExpiresAt) > new Date();
+        state.exactWithdrawAmount = exactActive
+          ? state.maxWithdrawForUser : null;
       }
       if (state.withdrawUnlockAt === undefined) {
         var waitDays = state.settings.withdrawWaitDays == null
@@ -2916,23 +2926,31 @@
     var wdLocked = !!S.withdrawLocked;
     var wdUnlockDate = S.withdrawUnlockAt
       ? String(S.withdrawUnlockAt).slice(0, 10) : '';
-    var wdBlocked = wdLocked || (wdMax != null && wdMax < wdShownMin);
+    var wdExact = S.exactWithdrawAmount == null
+      ? (wdPlan ? wdMax : null) : Number(S.exactWithdrawAmount);
+    var wdBlocked = wdLocked || (wdMax != null && wdMax < wdShownMin) ||
+      (wdExact != null && (u.balance || 0) < wdExact);
     var wdBlockedText = wdLocked
       ? 'Withdraw will open on ' + wdUnlockDate +
         '. Please wait until then.'
       : !wdBlocked ? ''
+      : wdExact != null ? 'Your balance must reach exactly ' +
+          money(wdExact) + ' to withdraw with your plan.'
       : wdPlan ? 'Maximum withdraw for your plan is below the minimum.'
       : (S.referralWithdrawUsed || (u.balance || 0) >= wdShownMin) ? 'Buy any plan to withdraw.'
       : 'You need at least ' + money(wdShownMin) +
         ' referral balance to withdraw without a plan.';
     html += '<div class="card" style="position:relative"><img class="card-logo-badge" src="logo-192.png" alt=""><h3>Withdraw money</h3>' +
-      '<p class="muted small">Minimum withdraw <b>' + money(wdShownMin) + '</b>' +
-      (wdMax != null && wdMax >= wdShownMin
-        ? ' • Maximum <b>' + money(wdMax) + '</b>' +
-          (wdPlan ? ' (' + planName(wdPlan.plan) + ' plan)'
-            : ' (referral balance only — buy a plan to withdraw work earnings)')
-        : '') +
-      '. Referral money is used first.</p>' +
+      (wdExact != null
+        ? '<p class="muted small">Withdraw amount: exactly <b>' +
+          money(wdExact) + '</b> (' + planName(wdPlan.plan) +
+          ' plan). Referral money is used first.</p>'
+        : '<p class="muted small">Minimum withdraw <b>' + money(wdShownMin) + '</b>' +
+          (wdMax != null && wdMax >= wdShownMin
+            ? ' • Maximum <b>' + money(wdMax) + '</b>' +
+              ' (referral balance only — buy a plan to withdraw work earnings)'
+            : '') +
+          '. Referral money is used first.</p>') +
       (wdBlocked
         ? '<p class="small" style="font-weight:700">' +
           esc(wdBlockedText) + '</p>'
@@ -2954,10 +2972,13 @@
       C.RECHARGE_OPERATORS.map(function (op) { return '<option value="' + op + '">' + op + '</option>'; }).join('') +
       '</select></label>' +
       '<label class="field">Number<input type="tel" name="number" required maxlength="11" placeholder="01XXXXXXXXX"></label>' +
-      '<label class="field">Amount (৳)<input type="number" name="amount" id="wdAmount" required min="' + wdShownMin + '"' +
-      (wdMax != null && !wdBlocked ? ' max="' + wdMax + '"' : '') +
+      '<label class="field">Amount (৳)<input type="number" name="amount" id="wdAmount" required min="' +
+      (wdExact != null ? wdExact : wdShownMin) + '"' +
+      (wdExact != null ? ' max="' + wdExact + '" value="' + wdExact + '" readonly'
+        : (wdMax != null && !wdBlocked ? ' max="' + wdMax + '"' : '')) +
       (wdBlocked ? ' disabled' : '') +
-      ' step="any" placeholder="' + wdShownMin + '"></label>' +
+      ' step="any" placeholder="' +
+      (wdExact != null ? wdExact : wdShownMin) + '"></label>' +
       '</div><button class="btn" type="submit"' +
       (wdBlocked ? ' disabled' : '') +
       '>Send withdraw request</button></form></div>';
