@@ -625,10 +625,10 @@
       if (state.maxWithdrawForUser === undefined ||
           state.maxWithdrawForUser === null) {
         var planCaps = { plus: ['withdrawMaxPlus', 150],
-          pro: ['withdrawMaxPro', 300], premium: ['withdrawMaxPremium', 600],
-          ultra: ['withdrawMaxUltra', 1200],
-          proultra: ['withdrawMaxProUltra', 1500],
-          proultraxd: ['withdrawMaxProUltraXd', 3500] };
+          pro: ['withdrawMaxPro', 300], premium: ['withdrawMaxPremium', 800],
+          ultra: ['withdrawMaxUltra', 1800],
+          proultra: ['withdrawMaxProUltra', 3600],
+          proultraxd: ['withdrawMaxProUltraXd', 8500] };
         var capDef = planCaps[state.user.plan];
         var planActive = capDef && state.user.planExpiresAt &&
           new Date(state.user.planExpiresAt) > new Date();
@@ -1434,12 +1434,12 @@
       '</div></div></div>';
   }
   var PLAN_DEFS = [
-    { id: 'plus', name: 'Plus', priceKey: 'planPlusPrice', bonusKey: 'planPlusBonusPercent', capKey: 'dailyCapPlus', capDefault: 10, withdrawMaxKey: 'withdrawMaxPlus', withdrawMaxDefault: 150, quizKey: 'quizDailyPlus' },
-    { id: 'pro', name: 'Pro', priceKey: 'planProPrice', bonusKey: 'planProBonusPercent', capKey: 'dailyCapPro', capDefault: 20, withdrawMaxKey: 'withdrawMaxPro', withdrawMaxDefault: 300, quizKey: 'quizDailyPro' },
-    { id: 'premium', name: 'Premium', priceKey: 'planPremiumPrice', bonusKey: 'planPremiumBonusPercent', capKey: 'dailyCapPremium', capDefault: 40, withdrawMaxKey: 'withdrawMaxPremium', withdrawMaxDefault: 600, quizKey: 'quizDailyPremium' },
-    { id: 'ultra', name: 'Ultra', priceKey: 'planUltraPrice', bonusKey: 'planUltraBonusPercent', capKey: 'dailyCapUltra', capDefault: 80, withdrawMaxKey: 'withdrawMaxUltra', withdrawMaxDefault: 1200, quizKey: 'quizDailyUltra' },
-    { id: 'proultra', name: 'Pro Ultra', priceKey: 'planProUltraPrice', bonusKey: 'planProUltraBonusPercent', capKey: 'dailyCapProUltra', capDefault: 100, withdrawMaxKey: 'withdrawMaxProUltra', withdrawMaxDefault: 1500, quizKey: 'quizDailyProUltra' },
-    { id: 'proultraxd', name: 'Pro Ultra XD', priceKey: 'planProUltraXdPrice', bonusKey: 'planProUltraXdBonusPercent', capKey: 'dailyCapProUltraXd', capDefault: 233, withdrawMaxKey: 'withdrawMaxProUltraXd', withdrawMaxDefault: 3500, quizKey: 'quizDailyProUltraXd' }
+    { id: 'plus', name: 'Plus', priceKey: 'planPlusPrice', bonusKey: 'planPlusBonusPercent', capKey: 'dailyCapPlus', capDefault: 150, withdrawMaxKey: 'withdrawMaxPlus', withdrawMaxDefault: 150, quizKey: 'quizDailyPlus' },
+    { id: 'pro', name: 'Pro', priceKey: 'planProPrice', bonusKey: 'planProBonusPercent', capKey: 'dailyCapPro', capDefault: 300, withdrawMaxKey: 'withdrawMaxPro', withdrawMaxDefault: 300, quizKey: 'quizDailyPro' },
+    { id: 'premium', name: 'Premium', priceKey: 'planPremiumPrice', bonusKey: 'planPremiumBonusPercent', capKey: 'dailyCapPremium', capDefault: 800, withdrawMaxKey: 'withdrawMaxPremium', withdrawMaxDefault: 800, quizKey: 'quizDailyPremium' },
+    { id: 'ultra', name: 'Ultra', priceKey: 'planUltraPrice', bonusKey: 'planUltraBonusPercent', capKey: 'dailyCapUltra', capDefault: 1800, withdrawMaxKey: 'withdrawMaxUltra', withdrawMaxDefault: 1800, quizKey: 'quizDailyUltra' },
+    { id: 'proultra', name: 'Pro Ultra', priceKey: 'planProUltraPrice', bonusKey: 'planProUltraBonusPercent', capKey: 'dailyCapProUltra', capDefault: 3600, withdrawMaxKey: 'withdrawMaxProUltra', withdrawMaxDefault: 3600, quizKey: 'quizDailyProUltra' },
+    { id: 'proultraxd', name: 'Pro Ultra XD', priceKey: 'planProUltraXdPrice', bonusKey: 'planProUltraXdBonusPercent', capKey: 'dailyCapProUltraXd', capDefault: 8500, withdrawMaxKey: 'withdrawMaxProUltraXd', withdrawMaxDefault: 8500, quizKey: 'quizDailyProUltraXd' }
   ];
   function planName(planId) {
     var d = PLAN_DEFS.find(function (x) { return x.id === planId; });
@@ -1527,9 +1527,9 @@
       '<span class="ic plan-ic">' + ICONS.crown + '</span>' +
       '<div class="grow"><h3 style="margin:0">Plan অফার — plan কিনে ইনকাম শুরু করো!</h3>' +
       '<div class="plan-offers">' +
-      '<span class="plan-offer">৯৯ টাকায় <b>১৫০ টাকা</b></span>' +
-      '<span class="plan-offer">১৯৯ টাকায় <b>৩০০ টাকা</b></span>' +
-      '<span class="plan-offer">৩৯৯ টাকায় <b>৬০০ টাকা</b></span>' +
+      '<span class="plan-offer">১০০ টাকায় <b>১৫০ টাকা</b></span>' +
+      '<span class="plan-offer">২০০ টাকায় <b>৩০০ টাকা</b></span>' +
+      '<span class="plan-offer">৫০০ টাকায় <b>৮০০ টাকা</b></span>' +
       '</div><div class="small muted" style="margin-top:6px">মেয়াদ <b>১ মাস</b> (1 month)</div></div>' +
       '<button class="btn gold plan-offer-btn" data-action="go" data-view="plans">View plans</button>' +
       '</div></div>';
@@ -3997,30 +3997,30 @@
       numField('memoryReward', 'Memory game reward (৳)', s.memoryReward == null ? 1 : s.memoryReward) +
       numField('memoryDailyLimit', 'Memory games per day', s.memoryDailyLimit == null ? 3 : s.memoryDailyLimit, '1') +
       numField('campaignBonusPercent', 'Campaign extra bonus (%) — max 100', s.campaignBonusPercent == null ? 10 : s.campaignBonusPercent) +
-      numField('planPlusPrice', 'Plus plan price (৳)', s.planPlusPrice == null ? 99 : s.planPlusPrice) +
+      numField('planPlusPrice', 'Plus plan price (৳)', s.planPlusPrice == null ? 100 : s.planPlusPrice) +
       numField('planPlusBonusPercent', 'Plus plan bonus (%)', s.planPlusBonusPercent == null ? 10 : s.planPlusBonusPercent) +
-      numField('planProPrice', 'Pro plan price (৳)', s.planProPrice == null ? 199 : s.planProPrice) +
+      numField('planProPrice', 'Pro plan price (৳)', s.planProPrice == null ? 200 : s.planProPrice) +
       numField('planProBonusPercent', 'Pro plan bonus (%)', s.planProBonusPercent == null ? 25 : s.planProBonusPercent) +
-      numField('planPremiumPrice', 'Premium plan price (৳)', s.planPremiumPrice == null ? 399 : s.planPremiumPrice) +
+      numField('planPremiumPrice', 'Premium plan price (৳)', s.planPremiumPrice == null ? 500 : s.planPremiumPrice) +
       numField('planPremiumBonusPercent', 'Premium plan bonus (%)', s.planPremiumBonusPercent == null ? 50 : s.planPremiumBonusPercent) +
-      numField('planUltraPrice', 'Ultra plan price (৳)', s.planUltraPrice == null ? 799 : s.planUltraPrice) +
+      numField('planUltraPrice', 'Ultra plan price (৳)', s.planUltraPrice == null ? 1000 : s.planUltraPrice) +
       numField('planUltraBonusPercent', 'Ultra plan bonus (%)', s.planUltraBonusPercent == null ? 100 : s.planUltraBonusPercent) +
-      numField('planProUltraPrice', 'Pro Ultra plan price (৳)', s.planProUltraPrice == null ? 999 : s.planProUltraPrice) +
+      numField('planProUltraPrice', 'Pro Ultra plan price (৳)', s.planProUltraPrice == null ? 2000 : s.planProUltraPrice) +
       numField('planProUltraBonusPercent', 'Pro Ultra plan bonus (%)', s.planProUltraBonusPercent == null ? 150 : s.planProUltraBonusPercent) +
-      numField('planProUltraXdPrice', 'Pro Ultra XD plan price (৳)', s.planProUltraXdPrice == null ? 2000 : s.planProUltraXdPrice) +
+      numField('planProUltraXdPrice', 'Pro Ultra XD plan price (৳)', s.planProUltraXdPrice == null ? 5000 : s.planProUltraXdPrice) +
       numField('planProUltraXdBonusPercent', 'Pro Ultra XD plan bonus (%)', s.planProUltraXdBonusPercent == null ? 200 : s.planProUltraXdBonusPercent) +
-      numField('dailyCapPlus', 'Daily earning limit — Plus (৳/day)', s.dailyCapPlus == null ? 10 : s.dailyCapPlus) +
-      numField('dailyCapPro', 'Daily earning limit — Pro (৳/day)', s.dailyCapPro == null ? 20 : s.dailyCapPro) +
-      numField('dailyCapPremium', 'Daily earning limit — Premium (৳/day)', s.dailyCapPremium == null ? 40 : s.dailyCapPremium) +
-      numField('dailyCapUltra', 'Daily earning limit — Ultra (৳/day)', s.dailyCapUltra == null ? 80 : s.dailyCapUltra) +
-      numField('dailyCapProUltra', 'Daily earning limit — Pro Ultra (৳/day)', s.dailyCapProUltra == null ? 100 : s.dailyCapProUltra) +
-      numField('dailyCapProUltraXd', 'Daily earning limit — Pro Ultra XD (৳/day)', s.dailyCapProUltraXd == null ? 233 : s.dailyCapProUltraXd) +
+      numField('dailyCapPlus', 'Daily earning limit — Plus (৳/day)', s.dailyCapPlus == null ? 150 : s.dailyCapPlus) +
+      numField('dailyCapPro', 'Daily earning limit — Pro (৳/day)', s.dailyCapPro == null ? 300 : s.dailyCapPro) +
+      numField('dailyCapPremium', 'Daily earning limit — Premium (৳/day)', s.dailyCapPremium == null ? 800 : s.dailyCapPremium) +
+      numField('dailyCapUltra', 'Daily earning limit — Ultra (৳/day)', s.dailyCapUltra == null ? 1800 : s.dailyCapUltra) +
+      numField('dailyCapProUltra', 'Daily earning limit — Pro Ultra (৳/day)', s.dailyCapProUltra == null ? 3600 : s.dailyCapProUltra) +
+      numField('dailyCapProUltraXd', 'Daily earning limit — Pro Ultra XD (৳/day)', s.dailyCapProUltraXd == null ? 8500 : s.dailyCapProUltraXd) +
       numField('withdrawMaxPlus', 'Maximum withdraw — Plus (৳)', s.withdrawMaxPlus == null ? 150 : s.withdrawMaxPlus) +
       numField('withdrawMaxPro', 'Maximum withdraw — Pro (৳)', s.withdrawMaxPro == null ? 300 : s.withdrawMaxPro) +
-      numField('withdrawMaxPremium', 'Maximum withdraw — Premium (৳)', s.withdrawMaxPremium == null ? 600 : s.withdrawMaxPremium) +
-      numField('withdrawMaxUltra', 'Maximum withdraw — Ultra (৳)', s.withdrawMaxUltra == null ? 1200 : s.withdrawMaxUltra) +
-      numField('withdrawMaxProUltra', 'Maximum withdraw — Pro Ultra (৳)', s.withdrawMaxProUltra == null ? 1500 : s.withdrawMaxProUltra) +
-      numField('withdrawMaxProUltraXd', 'Maximum withdraw — Pro Ultra XD (৳)', s.withdrawMaxProUltraXd == null ? 3500 : s.withdrawMaxProUltraXd) +
+      numField('withdrawMaxPremium', 'Maximum withdraw — Premium (৳)', s.withdrawMaxPremium == null ? 800 : s.withdrawMaxPremium) +
+      numField('withdrawMaxUltra', 'Maximum withdraw — Ultra (৳)', s.withdrawMaxUltra == null ? 1800 : s.withdrawMaxUltra) +
+      numField('withdrawMaxProUltra', 'Maximum withdraw — Pro Ultra (৳)', s.withdrawMaxProUltra == null ? 3600 : s.withdrawMaxProUltra) +
+      numField('withdrawMaxProUltraXd', 'Maximum withdraw — Pro Ultra XD (৳)', s.withdrawMaxProUltraXd == null ? 8500 : s.withdrawMaxProUltraXd) +
       numField('withdrawWaitDays', 'Withdraw wait after registration (days)', s.withdrawWaitDays == null ? 4 : s.withdrawWaitDays, '1') +
       '<label class="field">Email OTP forgot password <span class="hint">(turn on only after the Resend key and send-otp function are set up — see README-BN.md)</span>' +
       '<select name="otpEnabled">' +
