@@ -1580,15 +1580,8 @@
     var pending = S.planInfo && S.planInfo.pendingOrder;
     var days = s.planDurationDays == null ? 30 : s.planDurationDays;
     var html = '<h2 style="margin:2px 2px 12px">Plans</h2>' +
-      '<div class="card"><p class="muted" style="margin:0">With an active plan, every earning task gets an ' +
-      '<b>extra bonus</b> added separately to your balance, and your daily task limits grow ' +
-      '(Plus x1.5, Pro and above x3; daily earning limit up to ' +
-      money(planDailyCap('proultraxd')) + '/day on Pro Ultra XD; quizzes ' + quizDailyLimitForPlan('free') +
-      ' free up to ' + quizDailyLimitForPlan('proultraxd') + ' on Pro Ultra XD). Validity <b>1 month</b>' +
-      (days === 30 ? '' : ' (' + plural(days, 'day') + ')') +
-      '.' +
-      '<br><b>' + currentPlanText() + '</b>' +
-      (cur ? '' : ' — upgrade below for a bonus on every earning.') + '</p>' +
+      '<div class="card"><p class="muted" style="margin:0">Validity <b>1 month</b>.' +
+      '<br><b>' + currentPlanText() + '</b></p>' +
       (pending ? '<p style="margin:10px 0 0"><span class="badge gold">' +
         planName(pending.plan) + ' plan order (' + money(pending.amount) +
         ') is awaiting verification — TrxID: ' + esc(pending.trxId) + '</span></p>' : '') +
