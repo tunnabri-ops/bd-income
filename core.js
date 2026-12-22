@@ -33,103 +33,76 @@
   }
 
 
-  // Quiz seed: Bangla general knowledge, 20 easy / 20 medium / 20 hard.
-  // The original 20 Bangla questions are kept (tagged by content tier);
-  // the rest are new. Bangla text lives ONLY in this seed.
+  // Quiz seed (v48): brand-new Bangla general knowledge set,
+  // 20 easy / 20 medium / 20 hard, replacing the previous set.
   var SEED_QUIZ = [
     // ---- easy (20) ----
-    { question: 'বাংলাদেশের রাজধানী কোনটি?', options: ['ঢাকা', 'চট্টগ্রাম', 'খুলনা', 'রাজশাহী'], answer: 0, difficulty: 'easy' },
-    { question: 'বাংলাদেশের জাতীয় ফুল কোনটি?', options: ['গোলাপ', 'শাপলা', 'জবা', 'সূর্যমুখী'], answer: 1, difficulty: 'easy' },
-    { question: 'বাংলাদেশের জাতীয় পাখি কোনটি?', options: ['কাক', 'শালিক', 'দোয়েল', 'টিয়া'], answer: 2, difficulty: 'easy' },
-    { question: 'বাংলাদেশের স্বাধীনতা দিবস কবে?', options: ['১৬ ডিসেম্বর', '২৬ মার্চ', '২১ ফেব্রুয়ারি', '১৪ এপ্রিল'], answer: 1, difficulty: 'easy' },
-    { question: 'বাংলাদেশের বিজয় দিবস কবে?', options: ['২৬ মার্চ', '১৫ আগস্ট', '১৬ ডিসেম্বর', '৭ মার্চ'], answer: 2, difficulty: 'easy' },
-    { question: 'বাংলা নববর্ষ কোন তারিখে পালিত হয়?', options: ['১ বৈশাখ', '১ জানুয়ারি', '১০ বৈশাখ', '৩০ চৈত্র'], answer: 0, difficulty: 'easy' },
-    { question: 'বাংলাদেশের মুদ্রার নাম কী?', options: ['রুপি', 'ডলার', 'টাকা', 'পাউন্ড'], answer: 2, difficulty: 'easy' },
-    { question: 'পানির রাসায়নিক সংকেত কোনটি?', options: ['CO2', 'H2O', 'O2', 'NaCl'], answer: 1, difficulty: 'easy' },
-    { question: 'সূর্য কোন দিকে ওঠে?', options: ['পশ্চিম', 'উত্তর', 'দক্ষিণ', 'পূর্ব'], answer: 3, difficulty: 'easy' },
-    { question: 'এক সপ্তাহে কত দিন থাকে?', options: ['৫ দিন', '৬ দিন', '৭ দিন', '৮ দিন'], answer: 2, difficulty: 'easy' },
-    { question: 'বাংলাদেশের জাতীয় খেলা কোনটি?', options: ['ক্রিকেট', 'ফুটবল', 'কাবাডি', 'ব্যাডমিন্টন'], answer: 2, difficulty: 'easy' },
-    { question: 'ঢাকা কোন নদীর তীরে অবস্থিত?', options: ['বুড়িগঙ্গা', 'পদ্মা', 'মেঘনা', 'কর্ণফুলী'], answer: 0, difficulty: 'easy' },
-    { question: '১০০০ মিলিলিটারে কত লিটার হয়?', options: ['১ লিটার', '২ লিটার', '১০ লিটার', '০.৫ লিটার'], answer: 0, difficulty: 'easy' },
-    { question: 'বাংলাদেশের জাতীয় সংগীতের রচয়িতা কে?', options: ['কাজী নজরুল ইসলাম', 'রবীন্দ্রনাথ ঠাকুর', 'জসীমউদ্দীন', 'সুকান্ত ভট্টাচার্য'], answer: 1, difficulty: 'easy' },
-    { question: 'কম্পিউটারের মস্তিষ্ক বলা হয় কোনটিকে?', options: ['মনিটর', 'কিবোর্ড', 'CPU', 'মাউস'], answer: 2, difficulty: 'easy' },
-    { question: 'বাংলাদেশে মোট কয়টি বিভাগ আছে?', options: ['৬', '৭', '৮', '৯'], answer: 2, difficulty: 'easy' },
-    { question: 'বাংলাদেশের জাতীয় পশু কোনটি?', options: ['সিংহ', 'রয়েল বেঙ্গল টাইগার', 'হরিণ', 'হাতি'], answer: 1, difficulty: 'easy' },
-    { question: 'এক বছরে কত মাস থাকে?', options: ['১০ মাস', '১১ মাস', '১২ মাস', '১৩ মাস'], answer: 2, difficulty: 'easy' },
-    { question: 'পৃথিবীর সবচেয়ে বড় মহাসাগর কোনটি?', options: ['আটলান্টিক মহাসাগর', 'ভারত মহাসাগর', 'প্রশান্ত মহাসাগর', 'আর্কটিক মহাসাগর'], answer: 2, difficulty: 'easy' },
-    { question: '১৫ + ২৫ = কত?', options: ['৩০', '৩৫', '৪০', '৪৫'], answer: 2, difficulty: 'easy' },
+    { question: 'বাংলাদেশের জাতীয় ফল কোনটি?', options: ['কাঁঠাল', 'লিচু', 'কলা', 'আম'], answer: 0, difficulty: 'easy' },
+    { question: 'বাংলাদেশের জাতীয় মাছ কোনটি?', options: ['কাতলা', 'ইলিশ', 'পাঙ্গাশ', 'রুই'], answer: 1, difficulty: 'easy' },
+    { question: 'এক দিনে কত ঘণ্টা থাকে?', options: ['১২ ঘণ্টা', '১৮ ঘণ্টা', '২৪ ঘণ্টা', '৩৬ ঘণ্টা'], answer: 2, difficulty: 'easy' },
+    { question: 'গাছের পাতা সবুজ হয় কোন রঞ্জকের কারণে?', options: ['হিমোগ্লোবিন', 'মেলানিন', 'ক্যারোটিন', 'ক্লোরোফিল'], answer: 3, difficulty: 'easy' },
+    { question: '৯ × ৬ = কত?', options: ['৫৪', '৫৬', '৬৩', '৪৮'], answer: 0, difficulty: 'easy' },
+    { question: 'ভারতের রাজধানী কোনটি?', options: ['চেন্নাই', 'নয়াদিল্লি', 'মুম্বাই', 'কলকাতা'], answer: 1, difficulty: 'easy' },
+    { question: 'বাংলা বর্ণমালায় স্বরবর্ণ কয়টি?', options: ['৯টি', '১০টি', '১১টি', '১৩টি'], answer: 2, difficulty: 'easy' },
+    { question: 'কম্পিউটারে লেখা টাইপ করতে কোনটি ব্যবহার হয়?', options: ['স্পিকার', 'স্ক্যানার', 'প্রিন্টার', 'কিবোর্ড'], answer: 3, difficulty: 'easy' },
+    { question: 'মানবদেহে রক্ত পাম্প করে কোন অঙ্গ?', options: ['হৃৎপিণ্ড', 'বৃক্ক', 'ফুসফুস', 'যকৃত'], answer: 0, difficulty: 'easy' },
+    { question: 'গাছ সালোকসংশ্লেষণে কোন গ্যাস ছাড়ে?', options: ['নাইট্রোজেন', 'অক্সিজেন', 'হাইড্রোজেন', 'মিথেন'], answer: 1, difficulty: 'easy' },
+    { question: 'ত্রিভুজের বাহু কয়টি?', options: ['৫টি', '২টি', '৩টি', '৪টি'], answer: 2, difficulty: 'easy' },
+    { question: '১০০-এর অর্ধেক কত?', options: ['৬০', '২৫', '৪০', '৫০'], answer: 3, difficulty: 'easy' },
+    { question: 'বাংলাদেশের দক্ষিণে কোন সাগর অবস্থিত?', options: ['বঙ্গোপসাগর', 'লোহিত সাগর', 'কৃষ্ণ সাগর', 'আরব সাগর'], answer: 0, difficulty: 'easy' },
+    { question: 'কক্সবাজার কীসের জন্য বিখ্যাত?', options: ['পাহাড়', 'সমুদ্রসৈকত', 'চা বাগান', 'মরুভূমি'], answer: 1, difficulty: 'easy' },
+    { question: 'ফুটবল খেলায় প্রতি দলে মাঠে কতজন খেলোয়াড় থাকে?', options: ['৯ জন', '১০ জন', '১১ জন', '১২ জন'], answer: 2, difficulty: 'easy' },
+    { question: 'সূর্য আসলে একটি কী?', options: ['ধূমকেতু', 'গ্রহ', 'উপগ্রহ', 'নক্ষত্র'], answer: 3, difficulty: 'easy' },
+    { question: 'কোন প্রাণী ডিম পাড়ে?', options: ['মুরগি', 'ছাগল', 'কুকুর', 'গরু'], answer: 0, difficulty: 'easy' },
+    { question: 'পানিতে বসবাসকারী প্রাণী কোনটি?', options: ['বাঘ', 'মাছ', 'ঘোড়া', 'হাতি'], answer: 1, difficulty: 'easy' },
+    { question: 'এক কিলোগ্রামে কত গ্রাম থাকে?', options: ['১০০ গ্রাম', '৫০০ গ্রাম', '১০০০ গ্রাম', '১০০০০ গ্রাম'], answer: 2, difficulty: 'easy' },
+    { question: 'বাংলাদেশের জাতীয় সংসদ ভবন কোন শহরে?', options: ['খুলনা', 'সিলেট', 'চট্টগ্রাম', 'ঢাকা'], answer: 3, difficulty: 'easy' },
     // ---- medium (20) ----
-    { question: 'বাংলাদেশের সবচেয়ে বড় নদী কোনটি?', options: ['যমুনা', 'মেঘনা', 'পদ্মা', 'ব্রহ্মপুত্র'], answer: 1, difficulty: 'medium' },
-    { question: 'বাংলাদেশের সর্বোচ্চ পর্বতশৃঙ্গ কোনটি?', options: ['কেওক্রাডং', 'সাকা হাফং', 'তাজিংডং', 'মারায়ং তং'], answer: 1, difficulty: 'medium' },
-    { question: 'মানবদেহের সবচেয়ে বড় অঙ্গ কোনটি?', options: ['হৃৎপিণ্ড', 'যকৃত', 'ত্বক', 'মস্তিষ্ক'], answer: 2, difficulty: 'medium' },
-    { question: 'চাঁদ পৃথিবীর চারদিকে ঘুরতে প্রায় কত দিন লাগে?', options: ['৭ দিন', '১৫ দিন', '২৭ দিন', '৩৬৫ দিন'], answer: 2, difficulty: 'medium' },
-    { question: 'বাংলাদেশের প্রথম রাষ্ট্রপতি কে ছিলেন?', options: ['তাজউদ্দীন আহমদ', 'শেখ মুজিবুর রহমান', 'জিয়াউর রহমান', 'হুসেইন মুহাম্মদ এরশাদ'], answer: 1, difficulty: 'medium' },
-    { question: 'বাংলাদেশের সংবিধান কার্যকর হয় কোন সালে?', options: ['১৯৭১', '১৯৭২', '১৯৭৩', '১৯৭৫'], answer: 1, difficulty: 'medium' },
-    { question: 'ভাষা আন্দোলন কোন সালে হয়েছিল?', options: ['১৯৫২', '১৯৪৮', '১৯৬৯', '১৯৭১'], answer: 0, difficulty: 'medium' },
-    { question: 'সুন্দরবন কোন দুটি দেশে বিস্তৃত?', options: ['বাংলাদেশ ও মিয়ানমার', 'ভারত ও নেপাল', 'বাংলাদেশ ও ভারত', 'বাংলাদেশ ও ভুটান'], answer: 2, difficulty: 'medium' },
-    { question: 'আয়তনে বাংলাদেশের সবচেয়ে বড় জেলা কোনটি?', options: ['ঢাকা', 'চট্টগ্রাম', 'খুলনা', 'রাঙামাটি'], answer: 3, difficulty: 'medium' },
-    { question: 'সালোকসংশ্লেষণের জন্য উদ্ভিদ কোন গ্যাস গ্রহণ করে?', options: ['অক্সিজেন', 'নাইট্রোজেন', 'কার্বন ডাই-অক্সাইড', 'হাইড্রোজেন'], answer: 2, difficulty: 'medium' },
-    { question: 'মানবদেহে ইনসুলিন কোন অঙ্গ থেকে নিঃসৃত হয়?', options: ['যকৃত', 'বৃক্ক', 'প্লীহা', 'অগ্ন্যাশয়'], answer: 3, difficulty: 'medium' },
-    { question: 'পৃথিবীর সবচেয়ে দীর্ঘ নদী কোনটি?', options: ['আমাজন', 'নীল', 'ইয়াংসি', 'মিসিসিপি'], answer: 1, difficulty: 'medium' },
-    { question: '১২ × ৮ = কত?', options: ['৯৬', '৮৮', '১০৪', '১০৮'], answer: 0, difficulty: 'medium' },
-    { question: 'একটি ত্রিভুজের তিন কোণের সমষ্টি কত?', options: ['৯০ ডিগ্রি', '১৮০ ডিগ্রি', '২৭০ ডিগ্রি', '৩৬০ ডিগ্রি'], answer: 1, difficulty: 'medium' },
-    { question: '‘সোনার তরী’ কাব্যগ্রন্থের রচয়িতা কে?', options: ['কাজী নজরুল ইসলাম', 'জীবনানন্দ দাশ', 'রবীন্দ্রনাথ ঠাকুর', 'সুকান্ত ভট্টাচার্য'], answer: 2, difficulty: 'medium' },
-    { question: 'বাংলাদেশের জাতীয় কবি কে?', options: ['রবীন্দ্রনাথ ঠাকুর', 'কাজী নজরুল ইসলাম', 'জসীমউদ্দীন', 'শামসুর রাহমান'], answer: 1, difficulty: 'medium' },
-    { question: 'কোনটি বাংলাদেশের একটি সমুদ্রবন্দর?', options: ['নারায়ণগঞ্জ', 'আরিচা', 'সিরাজগঞ্জ', 'মোংলা'], answer: 3, difficulty: 'medium' },
-    { question: 'সৌরজগতের সবচেয়ে বড় গ্রহ কোনটি?', options: ['শনি', 'নেপচুন', 'বৃহস্পতি', 'পৃথিবী'], answer: 2, difficulty: 'medium' },
-    { question: 'স্বাভাবিক চাপে পানির স্ফুটনাঙ্ক কত?', options: ['৮০ ডিগ্রি সেলসিয়াস', '৯০ ডিগ্রি সেলসিয়াস', '১০০ ডিগ্রি সেলসিয়াস', '১২০ ডিগ্রি সেলসিয়াস'], answer: 2, difficulty: 'medium' },
-    { question: 'বাংলাদেশের মুক্তিযুদ্ধ প্রায় কত মাস স্থায়ী হয়েছিল?', options: ['৩ মাস', '৬ মাস', '৯ মাস', '১২ মাস'], answer: 2, difficulty: 'medium' },
+    { question: 'পদ্মা সেতু উদ্বোধন করা হয় কোন সালে?', options: ['২০২২', '২০২৩', '২০২০', '২০২১'], answer: 0, difficulty: 'medium' },
+    { question: 'ঢাকার প্রথম মেট্রোরেল লাইন কোনটি?', options: ['MRT-5', 'MRT-6', 'MRT-2', 'MRT-1'], answer: 1, difficulty: 'medium' },
+    { question: 'জাতিসংঘের সদর দপ্তর কোথায়?', options: ['জেনেভা', 'লন্ডন', 'নিউইয়র্ক', 'প্যারিস'], answer: 2, difficulty: 'medium' },
+    { question: 'খাবার লবণের রাসায়নিক সংকেত কোনটি?', options: ['CaCO3', 'NaOH', 'KCl', 'NaCl'], answer: 3, difficulty: 'medium' },
+    { question: '১৪৪-এর বর্গমূল কত?', options: ['১২', '১৩', '১৪', '১১'], answer: 0, difficulty: 'medium' },
+    { question: '২০০-এর ১৫% কত?', options: ['২৫', '৩০', '৩৫', '২০'], answer: 1, difficulty: 'medium' },
+    { question: 'বিশ্বের বৃহত্তম উষ্ণ মরুভূমি কোনটি?', options: ['আরব মরুভূমি', 'গোবি', 'সাহারা', 'কালাহারি'], answer: 2, difficulty: 'medium' },
+    { question: 'অস্ট্রেলিয়ার রাজধানী কোনটি?', options: ['পার্থ', 'সিডনি', 'মেলবোর্ন', 'ক্যানবেরা'], answer: 3, difficulty: 'medium' },
+    { question: 'রক্তে অক্সিজেন বহন করে কোন উপাদান?', options: ['হিমোগ্লোবিন', 'ইনসুলিন', 'ক্লোরোফিল', 'প্লাজমা প্রোটিন'], answer: 0, difficulty: 'medium' },
+    { question: 'বাংলাদেশের প্রথম নারী প্রধানমন্ত্রী কে?', options: ['শেখ হাসিনা', 'খালেদা জিয়া', 'রওশন এরশাদ', 'মতিয়া চৌধুরী'], answer: 1, difficulty: 'medium' },
+    { question: 'মুক্তিযুদ্ধে বাংলাদেশ বাহিনীর সর্বাধিনায়ক কে ছিলেন?', options: ['এ কে খন্দকার', 'মেজর জিয়াউর রহমান', 'জেনারেল আতাউল গনি ওসমানী', 'খালেদ মোশাররফ'], answer: 2, difficulty: 'medium' },
+    { question: 'ওয়ার্ল্ড ওয়াইড ওয়েব (WWW) উদ্ভাবন করেন কে?', options: ['মার্ক জাকারবার্গ', 'বিল গেটস', 'স্টিভ জবস', 'টিম বার্নার্স-লি'], answer: 3, difficulty: 'medium' },
+    { question: 'সূর্যালোক থেকে শরীরে কোন ভিটামিন তৈরি হয়?', options: ['ভিটামিন D', 'ভিটামিন K', 'ভিটামিন A', 'ভিটামিন C'], answer: 0, difficulty: 'medium' },
+    { question: 'বাংলাদেশের একমাত্র প্রবাল দ্বীপ কোনটি?', options: ['হাতিয়া', 'সেন্ট মার্টিন', 'ভোলা', 'মহেশখালী'], answer: 1, difficulty: 'medium' },
+    { question: '‘পদ্মা নদীর মাঝি’ উপন্যাসের লেখক কে?', options: ['বিভূতিভূষণ বন্দ্যোপাধ্যায়', 'শরৎচন্দ্র চট্টোপাধ্যায়', 'মানিক বন্দ্যোপাধ্যায়', 'তারাশঙ্কর বন্দ্যোপাধ্যায়'], answer: 2, difficulty: 'medium' },
+    { question: 'বাংলাদেশ প্রথম ক্রিকেট বিশ্বকাপে অংশ নেয় কোন সালে?', options: ['২০০৩', '২০০৭', '১৯৯৬', '১৯৯৯'], answer: 3, difficulty: 'medium' },
+    { question: 'হাইড্রোজেনের পারমাণবিক সংখ্যা কত?', options: ['১', '২', '৪', '৮'], answer: 0, difficulty: 'medium' },
+    { question: 'বাতাসে শব্দের বেগ প্রায় কত?', options: ['২৪৩ মিটার/সেকেন্ড', '৩৪৩ মিটার/সেকেন্ড', '৪৪৩ মিটার/সেকেন্ড', '১৪৩ মিটার/সেকেন্ড'], answer: 1, difficulty: 'medium' },
+    { question: 'DNA-এর পূর্ণরূপ কোনটি?', options: ['ডিঅক্সিজেন নিউক্লিক অ্যাসিড', 'ডাবল নিউক্লিক অ্যাসিড', 'ডিঅক্সিরাইবোনিউক্লিক অ্যাসিড', 'ডাইন্যামিক নিউক্লিক অ্যাসিড'], answer: 2, difficulty: 'medium' },
+    { question: 'বাংলাদেশ ব্যাংক কোন সালে প্রতিষ্ঠিত হয়?', options: ['১৯৭২', '১৯৭৩', '১৯৭০', '১৯৭১'], answer: 3, difficulty: 'medium' },
     // ---- hard (20) ----
-    { question: 'বাংলাদেশের সংবিধানের কোন অনুচ্ছেদে রাষ্ট্রভাষা বাংলা বলা হয়েছে?', options: ['অনুচ্ছেদ ২', 'অনুচ্ছেদ ৩', 'অনুচ্ছেদ ৪', 'অনুচ্ছেদ ৫'], answer: 1, difficulty: 'hard' },
-    { question: 'ছয় দফা দাবি কোন সালে উত্থাপিত হয়?', options: ['১৯৬৬', '১৯৬৪', '১৯৬৯', '১৯৭০'], answer: 0, difficulty: 'hard' },
-    { question: 'ঐতিহাসিক আগরতলা মামলা কোন সালে দায়ের করা হয়?', options: ['১৯৬৬', '১৯৬৮', '১৯৭০', '১৯৭১'], answer: 1, difficulty: 'hard' },
-    { question: 'বাংলাদেশের প্রথম প্রধানমন্ত্রী কে ছিলেন?', options: ['তাজউদ্দীন আহমদ', 'শেখ মুজিবুর রহমান', 'ক্যাপ্টেন মনসুর আলী', 'খন্দকার মোশতাক আহমদ'], answer: 0, difficulty: 'hard' },
-    { question: 'মুক্তিযুদ্ধে বীরশ্রেষ্ঠ উপাধি পেয়েছেন মোট কতজন?', options: ['৫ জন', '৭ জন', '৯ জন', '১১ জন'], answer: 1, difficulty: 'hard' },
-    { question: 'আয়তনে বাংলাদেশের সবচেয়ে ছোট জেলা কোনটি?', options: ['মুন্সীগঞ্জ', 'ঢাকা', 'নারায়ণগঞ্জ', 'ফেনী'], answer: 2, difficulty: 'hard' },
-    { question: 'কর্ণফুলী নদীর উৎপত্তি কোন পাহাড় থেকে?', options: ['গারো পাহাড়', 'খাসিয়া পাহাড়', 'চিম্বুক পাহাড়', 'লুসাই পাহাড়'], answer: 3, difficulty: 'hard' },
-    { question: 'বাংলাদেশের কোন জেলায় চা বাগানের সংখ্যা সবচেয়ে বেশি?', options: ['সিলেট', 'হবিগঞ্জ', 'মৌলভীবাজার', 'চট্টগ্রাম'], answer: 2, difficulty: 'hard' },
-    { question: '‘হাজার বছর ধরে’ উপন্যাসের রচয়িতা কে?', options: ['জহির রায়হান', 'শওকত ওসমান', 'সৈয়দ ওয়ালীউল্লাহ', 'আখতারুজ্জামান ইলিয়াস'], answer: 0, difficulty: 'hard' },
-    { question: '‘লালসালু’ উপন্যাসের লেখক কে?', options: ['মানিক বন্দ্যোপাধ্যায়', 'তারাশঙ্কর বন্দ্যোপাধ্যায়', 'বিভূতিভূষণ বন্দ্যোপাধ্যায়', 'সৈয়দ ওয়ালীউল্লাহ'], answer: 3, difficulty: 'hard' },
-    { question: 'কাজী নজরুল ইসলামের প্রথম কাব্যগ্রন্থ কোনটি?', options: ['বিষের বাঁশি', 'সাম্যবাদী', 'অগ্নিবীণা', 'দোলনচাঁপা'], answer: 2, difficulty: 'hard' },
-    { question: 'রবীন্দ্রনাথ ঠাকুর কোন সালে নোবেল পুরস্কার পান?', options: ['১৯০১', '১৯১৩', '১৯২১', '১৯৩০'], answer: 1, difficulty: 'hard' },
-    { question: 'কোন মৌলের পারমাণবিক সংখ্যা ২৬?', options: ['তামা', 'নিকেল', 'দস্তা', 'লোহা'], answer: 3, difficulty: 'hard' },
-    { question: 'মানবদেহের সবচেয়ে ছোট হাড় কোনটি?', options: ['ফিমার', 'স্টেপিস', 'টিবিয়া', 'হিউমেরাস'], answer: 1, difficulty: 'hard' },
-    { question: 'শূন্য মাধ্যমে আলোর বেগ প্রায় কত?', options: ['সেকেন্ডে প্রায় ৩০ হাজার কিলোমিটার', 'সেকেন্ডে প্রায় ১ লাখ কিলোমিটার', 'সেকেন্ডে প্রায় ৩ লাখ কিলোমিটার', 'সেকেন্ডে প্রায় ১০ লাখ কিলোমিটার'], answer: 2, difficulty: 'hard' },
-    { question: '১৭-এর বর্গ কত?', options: ['২৭৯', '২৮৯', '২৯৯', '৩০৯'], answer: 1, difficulty: 'hard' },
-    { question: 'একটি সংখ্যার ২০% = ৫০ হলে সংখ্যাটি কত?', options: ['২৫০', '২০০', '৩০০', '৪০০'], answer: 0, difficulty: 'hard' },
-    { question: 'পৃথিবীর বায়ুমণ্ডলে সবচেয়ে বেশি পরিমাণে থাকা গ্যাস কোনটি?', options: ['অক্সিজেন', 'কার্বন ডাই-অক্সাইড', 'আর্গন', 'নাইট্রোজেন'], answer: 3, difficulty: 'hard' },
-    { question: 'বাংলাদেশের প্রথম স্যাটেলাইটের নাম কী?', options: ['বাংলাদেশ-১', 'বিজয়-১', 'বঙ্গবন্ধু-১', 'স্বাধীনতা-১'], answer: 2, difficulty: 'hard' },
-    { question: 'উলানবাটার কোন দেশের রাজধানী?', options: ['কাজাখস্তান', 'মঙ্গোলিয়া', 'কিরগিজস্তান', 'তাজিকিস্তান'], answer: 1, difficulty: 'hard' }
+    { question: 'বাংলাদেশের সংবিধান গণপরিষদে গৃহীত হয় কবে?', options: ['৪ নভেম্বর ১৯৭২', '১৬ ডিসেম্বর ১৯৭২', '২৬ মার্চ ১৯৭৩', '১০ জানুয়ারি ১৯৭২'], answer: 0, difficulty: 'hard' },
+    { question: 'জাতীয় সংসদ ভবনের স্থপতি কে?', options: ['মাজহারুল ইসলাম', 'লুই কান', 'ফজলুর রহমান খান', 'এফ আর খান'], answer: 1, difficulty: 'hard' },
+    { question: 'চর্যাপদ আবিষ্কার করেন কে?', options: ['সুনীতিকুমার চট্টোপাধ্যায়', 'মুহম্মদ শহীদুল্লাহ', 'হরপ্রসাদ শাস্ত্রী', 'দীনেশচন্দ্র সেন'], answer: 2, difficulty: 'hard' },
+    { question: '‘মেঘনাদবধ কাব্য’ কার রচনা?', options: ['কাজী নজরুল ইসলাম', 'বিহারীলাল চক্রবর্তী', 'রবীন্দ্রনাথ ঠাকুর', 'মাইকেল মধুসূদন দত্ত'], answer: 3, difficulty: 'hard' },
+    { question: 'পানিপথের প্রথম যুদ্ধ কোন সালে হয়?', options: ['১৫২৬', '১৫৫৬', '১৭৬১', '১৪৯৮'], answer: 0, difficulty: 'hard' },
+    { question: 'বঙ্গভঙ্গ কার্যকর হয় কোন সালে?', options: ['১৯০১', '১৯০৫', '১৯১১', '১৯১৯'], answer: 1, difficulty: 'hard' },
+    { question: 'ফরায়েজি আন্দোলনের নেতা কে ছিলেন?', options: ['সৈয়দ আহমদ', 'তিতুমীর', 'হাজী শরীয়তুল্লাহ', 'দুদু মিয়া'], answer: 2, difficulty: 'hard' },
+    { question: 'ভূ-পৃষ্ঠে অভিকর্ষজ ত্বরণের মান প্রায় কত?', options: ['১০.৮ মিটার/সেকেন্ড²', '৭.৮ মিটার/সেকেন্ড²', '৮.৮ মিটার/সেকেন্ড²', '৯.৮ মিটার/সেকেন্ড²'], answer: 3, difficulty: 'hard' },
+    { question: 'ইলেকট্রন আবিষ্কার করেন কে?', options: ['জে জে থমসন', 'নিলস বোর', 'চ্যাডউইক', 'রাদারফোর্ড'], answer: 0, difficulty: 'hard' },
+    { question: 'আধুনিক পর্যায় সারণির ভিত্তি তৈরি করেন কে?', options: ['ল্যাভয়সিয়ে', 'মেন্ডেলিফ', 'ডাল্টন', 'অ্যাভোগাড্রো'], answer: 1, difficulty: 'hard' },
+    { question: '২-এর ১০ ঘাত (2^10) কত?', options: ['৫১২', '১০০০', '১০২৪', '২০৪৮'], answer: 2, difficulty: 'hard' },
+    { question: 'log₁₀(১০০০) = কত?', options: ['৪', '১০', '২', '৩'], answer: 3, difficulty: 'hard' },
+    { question: 'sin ৯০°-এর মান কত?', options: ['১', '√৩/২', '০', '০.৫'], answer: 0, difficulty: 'hard' },
+    { question: 'পৃথিবীর গভীরতম মহাসাগরীয় খাত কোনটি?', options: ['টোঙ্গা খাত', 'মারিয়ানা খাত', 'জাভা খাত', 'পুয়ের্তো রিকো খাত'], answer: 1, difficulty: 'hard' },
+    { question: 'আফ্রিকার সর্বোচ্চ পর্বত কোনটি?', options: ['রুয়েনজোরি', 'কেনিয়া পর্বত', 'কিলিমাঞ্জারো', 'অ্যাটলাস'], answer: 2, difficulty: 'hard' },
+    { question: 'ইউরোপের দীর্ঘতম নদী কোনটি?', options: ['সিন', 'দানিউব', 'রাইন', 'ভলগা'], answer: 3, difficulty: 'hard' },
+    { question: 'ড. মুহম্মদ ইউনূস নোবেল শান্তি পুরস্কার পান কোন সালে?', options: ['২০০৬', '২০০৭', '২০০৪', '২০০৫'], answer: 0, difficulty: 'hard' },
+    { question: 'ঢাকা বিশ্ববিদ্যালয় প্রতিষ্ঠিত হয় কোন সালে?', options: ['১৯১১', '১৯২১', '১৯৪৭', '১৯০৫'], answer: 1, difficulty: 'hard' },
+    { question: 'বাংলাদেশের বৃহত্তম হাওর কোনটি?', options: ['বাইক্কা বিল', 'টাঙ্গুয়ার হাওর', 'হাকালুকি হাওর', 'চলন বিল'], answer: 2, difficulty: 'hard' },
+    { question: 'প্রথম বাংলা ব্যাকরণ গ্রন্থ রচনা করেন কে?', options: ['রামমোহন রায়', 'ঈশ্বরচন্দ্র বিদ্যাসাগর', 'উইলিয়াম কেরি', 'নাথানিয়েল ব্র্যাসি হ্যালহেড'], answer: 3, difficulty: 'hard' }
   ];
   SEED_QUIZ.forEach(function (q) { Object.freeze(q.options); Object.freeze(q); });
   Object.freeze(SEED_QUIZ);
   var QUIZ_DIFFICULTIES = ['easy', 'medium', 'hard'];
-  // English text of the original 20 seed questions (briefly shipped
-  // before the quiz went back to Bangla) -> index into SEED_QUIZ.
-  // Lets migration restore those stored questions to Bangla instead
-  // of duplicating them. Answer index is unchanged by the mapping.
-  var LEGACY_ENGLISH_QUIZ = {
-    'What is the capital of Bangladesh?': 0,
-    'What is the national flower of Bangladesh?': 1,
-    'What is the national bird of Bangladesh?': 2,
-    'When is the Independence Day of Bangladesh?': 3,
-    'When is the Victory Day of Bangladesh?': 4,
-    'On which date is Bengali New Year celebrated?': 5,
-    'Which is the largest river in Bangladesh?': 20,
-    'What is the currency of Bangladesh?': 6,
-    'What is the chemical formula of water?': 7,
-    'In which direction does the sun rise?': 8,
-    'How many days are there in a week?': 9,
-    'What is the national sport of Bangladesh?': 10,
-    'Dhaka is located on the bank of which river?': 11,
-    'Which is the highest peak in Bangladesh?': 21,
-    'What is the largest organ of the human body?': 22,
-    'How many liters are there in 1000 milliliters?': 12,
-    'Who wrote the national anthem of Bangladesh?': 13,
-    'Which part is called the brain of the computer?': 14,
-    'How many divisions are there in Bangladesh in total?': 15,
-    'About how many days does the Moon take to orbit the Earth?': 23
-  };
   function quizDifficulty(q) {
     return q && QUIZ_DIFFICULTIES.indexOf(q.difficulty) !== -1 ? q.difficulty : 'easy';
   }
@@ -560,7 +533,7 @@
 
   function createDb() {
     return {
-      version: 15, settings: defaultSettings(), users: [], ledger: [],
+      version: 16, settings: defaultSettings(), users: [], ledger: [],
       referrals: [], claims: [], withdraws: [],
       quizQuestions: SEED_QUIZ.map(function (q, i) {
         return { id: 'quiz_' + (i + 1), question: q.question, options: q.options.slice(),
@@ -718,36 +691,14 @@
       var v = Math.floor(Number(db.settings[k]));
       db.settings[k] = isNaN(v) ? defaults[k] : Math.min(50, Math.max(1, v));
     });
-    // v7 quiz seed: tag stored questions with difficulty (matched by
-    // seed text; a valid admin-set difficulty is kept, anything else
-    // defaults to easy), restore the briefly-English originals to
-    // Bangla, and on upgrade add any seed questions still missing.
-    var seedByText = {};
-    SEED_QUIZ.forEach(function (q) { seedByText[q.question] = q; });
-    db.quizQuestions.forEach(function (q) {
-      var legacyIdx = LEGACY_ENGLISH_QUIZ[q.question];
-      var seedQ = seedByText[q.question] ||
-        (legacyIdx !== undefined ? SEED_QUIZ[legacyIdx] : undefined);
-      if (seedQ && q.question !== seedQ.question) {
-        q.question = seedQ.question;
-        q.options = seedQ.options.slice();
-        if (!(q.answer >= 0 && q.answer <= 3)) q.answer = seedQ.answer;
-      }
-      if (QUIZ_DIFFICULTIES.indexOf(q.difficulty) === -1) {
-        q.difficulty = seedQ ? seedQ.difficulty : 'easy';
-      }
-    });
-    if (oldVersion < 7) {
-      var haveText = {}, haveId = {};
-      db.quizQuestions.forEach(function (q) { haveText[q.question] = true; haveId[q.id] = true; });
-      SEED_QUIZ.forEach(function (q, i) {
-        if (haveText[q.question]) return;
-        var id = 'quiz_' + (i + 1);
-        if (haveId[id]) id = uid('quiz');
-        haveId[id] = true;
-        db.quizQuestions.push({ id: id, question: q.question,
+    // v48: quiz set replaced wholesale -- stored questions
+    // (old seed + admin-added) are dropped for the new 60.
+    // Claims/contest history keep their own records.
+    if (oldVersion < 16) {
+      db.quizQuestions = SEED_QUIZ.map(function (q, i) {
+        return { id: 'quiz_' + (i + 1), question: q.question,
           options: q.options.slice(), answer: q.answer,
-          difficulty: q.difficulty, active: true });
+          difficulty: q.difficulty, active: true };
       });
     }
     db.withdraws.forEach(function (w) {
@@ -813,7 +764,7 @@
       });
       db.settings.balanceResetV39At = v39Stamp;
     }
-    db.version = 15;
+    db.version = 16;
     return db;
   }
 
@@ -4234,7 +4185,7 @@
   }
 
   function validateDb(db) {
-    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12 || db.version === 13 || db.version === 14 || db.version === 15) &&
+    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12 || db.version === 13 || db.version === 14 || db.version === 15 || db.version === 16) &&
       Array.isArray(db.users) && Array.isArray(db.ledger) &&
       db.settings && Array.isArray(db.quizQuestions) && Array.isArray(db.adTasks) &&
       Array.isArray(db.ytTasks) && Array.isArray(db.withdraws) && Array.isArray(db.claims));
