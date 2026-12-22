@@ -1530,9 +1530,6 @@
       '<span class="plan-offer">৯৯ টাকায় <b>১৫০ টাকা</b></span>' +
       '<span class="plan-offer">১৯৯ টাকায় <b>৩০০ টাকা</b></span>' +
       '<span class="plan-offer">৩৯৯ টাকায় <b>৬০০ টাকা</b></span>' +
-      '<span class="plan-offer">৭৯৯ টাকায় <b>১,২০০ টাকা</b></span>' +
-      '<span class="plan-offer">৯৯৯ টাকায় <b>১,৫০০ টাকা</b></span>' +
-      '<span class="plan-offer">২,০০০ টাকায় <b>৩,৫০০ টাকা</b></span>' +
       '</div><div class="small muted" style="margin-top:6px">মেয়াদ <b>১ মাস</b> (1 month)</div></div>' +
       '<button class="btn gold plan-offer-btn" data-action="go" data-view="plans">View plans</button>' +
       '</div></div>';
