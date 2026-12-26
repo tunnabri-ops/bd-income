@@ -532,7 +532,7 @@
 
   function createDb() {
     return {
-      version: 17, settings: defaultSettings(), users: [], ledger: [],
+      version: 18, settings: defaultSettings(), users: [], ledger: [],
       referrals: [], claims: [], withdraws: [],
       quizQuestions: SEED_QUIZ.map(function (q, i) {
         return { id: 'quiz_' + (i + 1), question: q.question, options: q.options.slice(),
@@ -548,7 +548,7 @@
       notifications: [], notificationReads: [], contestAwards: [],
       supportTickets: [], luckyDraws: [],
       mathChallenges: [], memoryChallenges: [], planOrders: [],
-      pushSubscriptions: [], pushQueue: [], pushConfig: { publicKey: '' },
+      pushSubscriptions: [], pushQueue: [], fcmTokens: [], pushConfig: { publicKey: '' },
       passwordOtps: [], signupOtps: []
     };
   }
@@ -782,7 +782,8 @@
       db.settings.withdrawMaxProUltra = 3600;
       db.settings.withdrawMaxProUltraXd = 8500;
     }
-    db.version = 17;
+    if (!Array.isArray(db.fcmTokens)) db.fcmTokens = [];
+    db.version = 18;
     return db;
   }
 
@@ -1314,6 +1315,36 @@
       pushSubscribed: subs.length > 0,
       pushSubscriptionCount: subs.length
     };
+  }
+  /* ---------- FCM device tokens (Android APK push) ----------
+     The APK's native shell hands the Firebase token to the web app
+     (BDIncomeNative bridge / bd-fcm-token event); the web app
+     registers it against the signed-in account. Delivery is by the
+     send-fcm Edge Function (Supabase mode). */
+  function saveFcmToken(db, userId, token, now) {
+    var user = findUser(db, userId);
+    if (!user) return fail('User not found.');
+    token = String(token || '').trim();
+    if (token.length < 20 || token.length > 512 || /\s/.test(token)) {
+      return fail('Invalid device token.');
+    }
+    if (!Array.isArray(db.fcmTokens)) db.fcmTokens = [];
+    db.fcmTokens = db.fcmTokens.filter(function (x) {
+      return x.token !== token;
+    });
+    var row = { id: uid('fcmtok'), userId: userId, token: token,
+      platform: 'android',
+      createdAt: new Date(now || Date.now()).toISOString() };
+    db.fcmTokens.push(row);
+    return ok({ fcmToken: row });
+  }
+  function deleteFcmToken(db, userId, token) {
+    if (!Array.isArray(db.fcmTokens)) db.fcmTokens = [];
+    var before = db.fcmTokens.length;
+    db.fcmTokens = db.fcmTokens.filter(function (x) {
+      return !(x.userId === userId && x.token === String(token || ''));
+    });
+    return ok({ removed: before - db.fcmTokens.length });
   }
   function notificationsFor(db, userId) {
     var user = findUser(db, userId);
@@ -4203,7 +4234,7 @@
   }
 
   function validateDb(db) {
-    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12 || db.version === 13 || db.version === 14 || db.version === 15 || db.version === 16 || db.version === 17) &&
+    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12 || db.version === 13 || db.version === 14 || db.version === 15 || db.version === 16 || db.version === 17 || db.version === 18) &&
       Array.isArray(db.users) && Array.isArray(db.ledger) &&
       db.settings && Array.isArray(db.quizQuestions) && Array.isArray(db.adTasks) &&
       Array.isArray(db.ytTasks) && Array.isArray(db.withdraws) && Array.isArray(db.claims));
@@ -4224,6 +4255,7 @@
     pushPublicKey: pushPublicKey, setPushConfig: setPushConfig,
     savePushSubscription: savePushSubscription,
     deletePushSubscription: deletePushSubscription, pushState: pushState,
+    saveFcmToken: saveFcmToken, deleteFcmToken: deleteFcmToken,
     contestStandings: contestStandings, contestInfo: contestInfo, awardContest: awardContest,
     weekStartDhaka: weekStartDhaka,
     createTicket: createTicket, replyTicket: replyTicket,

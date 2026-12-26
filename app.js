@@ -781,7 +781,7 @@
     return Promise.resolve();
   }
   function refreshAndRender() {
-    return refresh().then(function () { render(); syncPushSubscription(); })
+    return refresh().then(function () { render(); syncPushSubscription(); syncFcmToken(); })
       .catch(function (err) {
         if (SUPABASE_MODE && !(S && S.user)) {
           // Banner only when truly disconnected; never beside a
@@ -980,6 +980,39 @@
       });
     }).catch(function () { /* retry on next refresh */ });
   }
+  /* ---------- FCM token (Android APK) ----------
+     The native shell exposes BDIncomeNative.getFcmToken() and fires
+     a 'bd-fcm-token' window event; register the token against the
+     signed-in account so admin broadcasts reach this phone. */
+  var fcmSyncedKey = null;
+  function nativeFcmToken() {
+    try {
+      if (window.BDIncomeNative && window.BDIncomeNative.getFcmToken) {
+        return String(window.BDIncomeNative.getFcmToken() || '');
+      }
+    } catch (e) { /* bridge unavailable */ }
+    return String(window.__bdFcmToken || '');
+  }
+  function syncFcmToken() {
+    if (!S.user || !isInApk()) return;
+    var token = nativeFcmToken();
+    if (!token) return;
+    var key = S.user.id + ':' + token;
+    if (fcmSyncedKey === key) return;
+    var uid = S.user.id;
+    var done = function () {
+      fcmSyncedKey = key;
+      if (!S.pushSubscribed) { S.pushSubscribed = true; render(); }
+    };
+    if (SUPABASE_MODE) {
+      sbRpc('bd_save_fcm_token', { p_token: token })
+        .then(done).catch(function () { /* retry next refresh */ });
+    } else {
+      var res = C.saveFcmToken(db, uid, token);
+      if (res && res.ok !== false) { saveLocalDb(); done(); }
+    }
+  }
+  window.addEventListener('bd-fcm-token', function () { syncFcmToken(); });
   function apkDownloadCard() {
     if (isInApk()) {
       var site = String(CFG.siteUrl || 'https://amar-jersey.com').replace(/\/+$/, '');
@@ -991,7 +1024,7 @@
     }
     return '<div class="card apk-card"><div class="row"><span class="ic gold-bg">' + ICONS.phone + '</span>' +
       '<div class="grow"><h3 style="margin:0">BD INCOME Android app</h3>' +
-      '<div class="small muted">Version 1.2.0 • About 462 KB • Auto-updates</div></div>' +
+      '<div class="small muted">Version 1.3.0 • About 3.2 MB • Auto-updates</div></div>' +
       '<a class="btn gold" href="BD-INCOME.apk" download>' + ICONS.download + ' Download APK</a>' +
       '</div></div>';
   }
@@ -3045,7 +3078,11 @@
 
   function pushProfileRow() {
     var note, btn = '';
-    if (!pushSupported()) {
+    if (isInApk()) {
+      note = nativeFcmToken()
+        ? 'On — admin updates reach this phone.'
+        : 'Allow notifications for BD INCOME in phone settings.';
+    } else if (!pushSupported()) {
       note = 'Not available in this app — open amar-jersey.com in Chrome to turn it on.';
     } else if (typeof Notification !== 'undefined' && Notification.permission === 'denied') {
       note = 'Blocked — allow notifications for this site in your browser settings.';
