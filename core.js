@@ -1550,6 +1550,8 @@
       createdAt: new Date(now || Date.now()).toISOString()
     };
     db.users.push(user);
+    addNotification(db, user.id, 'BD INCOME',
+      'স্বাগতম! 🎉 Telegram join করে bonus নিন, কাজ করুন এবং ইনকাম শুরু করুন', 'system', now);
 
     // Bonus is PENDING until the new user joins Telegram and earns once.
     var referralBonus = 0;
