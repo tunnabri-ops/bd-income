@@ -826,6 +826,16 @@
     return m ? '@' + m[1] : '@onlineincomefreetipsall';
   }
   function isInApk() { return /BDIncomeApp\//.test(navigator.userAgent || '') || location.protocol === 'file:'; }
+  function apkUpgradeBlocked() {
+    return !!(C.apkNeedsUpgrade && C.apkNeedsUpgrade(navigator.userAgent || ''));
+  }
+  function upgradeView() {
+    return '<div class="card" style="text-align:center;padding:32px 20px">' +
+      '<img src="logo-192.png" alt="BD INCOME" style="width:96px;height:96px;border-radius:24px">' +
+      '<h2 lang="bn">নতুন অ্যাপ download করুন</h2>' +
+      '<p lang="bn">পুরনো অ্যাপ আর চলবে না। নতুন অ্যাপ download করে install করুন।</p>' +
+      '<a class="btn block" href="BD-INCOME.apk" download="BD-INCOME.apk" lang="bn">নতুন অ্যাপ download করুন</a></div>';
+  }
   function isAndroidBrowser() {
     return /Android/i.test(navigator.userAgent || '') && !isInApk();
   }
@@ -4146,6 +4156,13 @@
 
   /* ---------------- render root ---------------- */
   function render() {
+    if (apkUpgradeBlocked()) {
+      $('#topbar').innerHTML = '';
+      $('#bottomNav').hidden = true;
+      $('#app').className = '';
+      $('#app').innerHTML = upgradeView();
+      return;
+    }
     renderTopbar();
     renderBottomNav();
     var app = $('#app');

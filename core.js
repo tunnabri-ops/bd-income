@@ -8,6 +8,15 @@
   var ADMIN_DEFAULT_HASH = '1151949572dedf6dcecae83642ec5c14c4adffe95ffa08e7ecbe313bd67d1867'; // sha256("BdIncome@2026")
   var TELEGRAM_DEFAULT = 'https://t.me/onlineincomefreetipsall';
 
+  // Force-upgrade (v55): old APKs (UA "BDIncomeApp/x.y" below 1.3)
+  // are blocked by the web app; browsers and 1.3+ pass through.
+  function apkNeedsUpgrade(userAgent) {
+    var m = /BDIncomeApp\/(\d+)\.(\d+)/.exec(String(userAgent || ''));
+    if (!m) return false;
+    var major = Number(m[1]), minor = Number(m[2]);
+    return major < 1 || (major === 1 && minor < 3);
+  }
+
   // Spin wheel: every segment pays — minimum prize 1 TK, top prize 10 TK.
   // Weights total 100 (1 TK: 58%, 2 TK: 24%, 3 TK: 10%, 5 TK: 5%, 10 TK: 3%).
   var SPIN_SEGMENTS = [
@@ -4361,6 +4370,7 @@
     clearPuzzleOverride: clearPuzzleOverride,
     pollsForUser: pollsForUser, votePoll: votePoll,
     upsertPoll: upsertPoll, deletePoll: deletePoll,
-    claimsToday: claimsToday, stats: stats, validateDb: validateDb, findUser: findUser, round2: round2
+    claimsToday: claimsToday, stats: stats, validateDb: validateDb, findUser: findUser, round2: round2,
+    apkNeedsUpgrade: apkNeedsUpgrade
   };
 });
