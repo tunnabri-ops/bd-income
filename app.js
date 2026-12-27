@@ -1035,7 +1035,7 @@
     }
     return '<div class="card apk-card"><div class="row"><span class="ic gold-bg">' + ICONS.phone + '</span>' +
       '<div class="grow"><h3 style="margin:0">BD INCOME Android app</h3>' +
-      '<div class="small muted">Version 1.3.0 • About 3.2 MB • Auto-updates</div></div>' +
+      '<div class="small muted">Version 1.3.1 • About 3.2 MB • Auto-updates</div></div>' +
       '<a class="btn gold" href="BD-INCOME.apk" download>' + ICONS.download + ' Download APK</a>' +
       '</div></div>';
   }
@@ -4060,7 +4060,7 @@
       numField('withdrawMaxUltra', 'Maximum withdraw — Ultra (৳)', s.withdrawMaxUltra == null ? 1800 : s.withdrawMaxUltra) +
       numField('withdrawMaxProUltra', 'Maximum withdraw — Pro Ultra (৳)', s.withdrawMaxProUltra == null ? 3600 : s.withdrawMaxProUltra) +
       numField('withdrawMaxProUltraXd', 'Maximum withdraw — Pro Ultra XD (৳)', s.withdrawMaxProUltraXd == null ? 8500 : s.withdrawMaxProUltraXd) +
-      numField('withdrawWaitDays', 'Withdraw wait after registration (days)', s.withdrawWaitDays == null ? 4 : s.withdrawWaitDays, '1') +
+      numField('withdrawWaitDays', 'Withdraw wait after registration (days)', s.withdrawWaitDays == null ? 0 : s.withdrawWaitDays, '1') +
       '<label class="field">Email OTP forgot password <span class="hint">(turn on only after the Resend key and send-otp function are set up — see README-BN.md)</span>' +
       '<select name="otpEnabled">' +
       '<option value="0"' + (s.otpEnabled ? '' : ' selected') + '>Off — not set up yet</option>' +

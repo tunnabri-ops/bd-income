@@ -509,7 +509,7 @@
       // existing users 4 days after the v39 go-live moment
       // (withdrawUnlockAt, set by the migration / local upgrade;
       // whichever is later wins). Referral withdraw too.
-      withdrawWaitDays: 4, withdrawUnlockAt: null,
+      withdrawWaitDays: 0, withdrawUnlockAt: null,
       balanceResetV39At: null,
       // v39: email OTP forgot-password (Resend). Off until the
       // owner configures the Resend key + send-otp function and
