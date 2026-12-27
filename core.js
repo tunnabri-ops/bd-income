@@ -1127,14 +1127,26 @@
     }
     return unlock || null;
   }
-  // v45: referral money can be withdrawn without a plan only
-  // once. A paid or pending withdraw that included referral
-  // money counts as used; a rejected one frees the retry.
+  // v45 helper kept for state compatibility: a paid or pending
+  // withdraw that included referral money. (v54 supersedes the
+  // old once-only rule; see withdrawMinFor.)
   function referralWithdrawUsed(db, userId) {
     return db.withdraws.some(function (w) {
       var ref = w.referralAmount == null ? w.amount : w.referralAmount;
       return w.userId === userId && ref > 0 &&
         (w.status === 'paid' || w.status === 'pending');
+    });
+  }
+  // v54 (backend only, never explained in UI copy): without a
+  // plan, referral money withdraws once per Dhaka day. The
+  // first counted withdraw is at most 20 TK; later ones are
+  // 40-100 TK. Counted = pending or paid (any withdraw, plan
+  // ones included); rejected never counts, so a same-day retry
+  // after rejection is allowed and keeps its first/later slot.
+  function countedWithdraws(db, userId) {
+    return db.withdraws.filter(function (w) {
+      return w.userId === userId &&
+        (w.status === 'pending' || w.status === 'paid');
     });
   }
   function withdrawMinFor(db, userId, now) {
@@ -1147,25 +1159,35 @@
     var planMax = def ? round2(db.settings[def.withdrawMaxKey]) : 0;
     if (def && !(planMax > 0)) planMax = def.withdrawMaxDefault;
     var refUsed = referralWithdrawUsed(db, userId);
-    var max = plan ? planMax : (refUsed ? 0 : split.referralBalance);
+    var counted = countedWithdraws(db, userId);
+    var todayDhaka = dhakaDate(now || Date.now());
+    var todayUsed = counted.some(function (w) {
+      return dhakaDate(w.createdAt) === todayDhaka;
+    });
+    var firstWithdraw = counted.length === 0;
+    // v54 free range: first at most 20 (with the standing
+    // minimum 20 that means exactly 20), later 40-100, and
+    // nothing more once today's counted withdraw exists.
+    var freeMin = firstWithdraw ? min : 40;
+    var freeMax = todayUsed ? 0
+      : Math.min(firstWithdraw ? 20 : 100, split.referralBalance);
+    var max = plan ? planMax : freeMax;
     var unlockMs = withdrawUnlockMs(db, user);
     // v46: with an active plan the withdraw amount is EXACTLY
     // the plan amount (Plus 150 ... XD 8500), not 1 TK more
-    // or less. Without a plan, referral-only min 20 as before.
-    return { minWithdrawForUser: plan ? planMax : min,
+    // or less.
+    return { minWithdrawForUser: plan ? planMax : freeMin,
       maxWithdrawForUser: max,
       exactWithdrawAmount: plan ? planMax : null,
       withdrawUnlockAt: unlockMs
         ? new Date(unlockMs).toISOString() : null,
       withdrawLocked: !!(unlockMs &&
         unlockMs > (now || Date.now())),
-      hasWithdrawnBefore: db.withdraws.some(function (w) {
-        return w.userId === userId &&
-          (w.status === 'pending' || w.status === 'paid');
-      }),
+      hasWithdrawnBefore: counted.length > 0,
       referralBalance: split.referralBalance,
       workBalance: split.workBalance,
       referralWithdrawUsed: refUsed,
+      withdrawTodayUsed: todayUsed,
       withdrawPlan: plan ? plan.id : 'free' };
   }
   var RECHARGE_OPERATORS = ['Grameenphone', 'Banglalink', 'Robi', 'Airtel', 'Teletalk'];
@@ -2592,20 +2614,26 @@
       return fail('Withdraw amount must be exactly ' +
         wdLimits.exactWithdrawAmount + ' TK for your plan.');
     }
+    // v54 free range/daily rule: generic message only, the
+    // rule itself is never explained to the user.
+    if (wdLimits.withdrawPlan === 'free' &&
+        (wdLimits.withdrawTodayUsed ||
+         amount < wdLimits.minWithdrawForUser ||
+         amount > wdLimits.maxWithdrawForUser)) {
+      if (amount > wdLimits.referralBalance &&
+          !wdLimits.withdrawTodayUsed &&
+          amount >= wdLimits.minWithdrawForUser &&
+          amount <= (wdLimits.hasWithdrawnBefore ? 100 : 20)) {
+        return fail('Without a plan you can withdraw only your referral balance (' +
+          wdLimits.referralBalance + ' TK). Buy a plan to withdraw work earnings.');
+      }
+      return fail('Withdraw request cannot be made right now.');
+    }
     if (amount < wdLimits.minWithdrawForUser) {
       return fail('The minimum withdrawal amount is ' +
         wdLimits.minWithdrawForUser + ' TK.');
     }
     if (amount > user.balance) return fail('You do not have that much in your balance. Your balance is ' + user.balance + ' TK.');
-    if (wdLimits.withdrawPlan === 'free' &&
-        wdLimits.referralWithdrawUsed) {
-      return fail('Buy any plan to withdraw.');
-    }
-    if (wdLimits.withdrawPlan === 'free' &&
-        amount > wdLimits.referralBalance) {
-      return fail('Without a plan you can withdraw only your referral balance (' +
-        wdLimits.referralBalance + ' TK). Buy a plan to withdraw work earnings.');
-    }
     if (wdLimits.maxWithdrawForUser != null &&
         wdLimits.maxWithdrawForUser > 0 &&
         amount > wdLimits.maxWithdrawForUser) {

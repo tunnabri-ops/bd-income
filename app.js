@@ -378,6 +378,7 @@
       withdrawLocked: me ? C.withdrawMinFor(db, me.id).withdrawLocked : false,
       hasWithdrawnBefore: me ? C.withdrawMinFor(db, me.id).hasWithdrawnBefore : false,
       referralWithdrawUsed: me ? C.withdrawMinFor(db, me.id).referralWithdrawUsed : false,
+      withdrawTodayUsed: me ? C.withdrawMinFor(db, me.id).withdrawTodayUsed : false,
       referralBalance: me ? C.balanceSplit(db, me.id).referralBalance : 0,
       workBalance: me ? C.balanceSplit(db, me.id).workBalance : 0,
       planInfo: me ? C.planInfo(db, me.id) : null,
@@ -587,7 +588,7 @@
       ledger: [], withdraws: [], referrals: [], claims: [],
       commissionTotal: 0, commission2Total: 0, tickets: [], luckyDraw: null,
       minWithdrawForUser: null, maxWithdrawForUser: null, hasWithdrawnBefore: false, planInfo: null,
-      withdrawUnlockAt: null, withdrawLocked: false, referralWithdrawUsed: false,
+      withdrawUnlockAt: null, withdrawLocked: false, referralWithdrawUsed: false, withdrawTodayUsed: false,
       referralBalance: 0, workBalance: 0,
       planRequiredLock: false,
       effectiveDailyLimits: null, earnedToday: 0, dailyEarningCap: 0,
@@ -2963,20 +2964,13 @@
       : wdExact != null ? 'Your balance must reach exactly ' +
           money(wdExact) + ' to withdraw with your plan.'
       : wdPlan ? 'Maximum withdraw for your plan is below the minimum.'
-      : (S.referralWithdrawUsed || (u.balance || 0) >= wdShownMin) ? 'Buy any plan to withdraw.'
-      : 'You need at least ' + money(wdShownMin) +
-        ' referral balance to withdraw without a plan.';
+      : 'Withdraw is not available right now.';
     html += '<div class="card" style="position:relative"><img class="card-logo-badge" src="logo-192.png" alt=""><h3>Withdraw money</h3>' +
       (wdExact != null
         ? '<p class="muted small">Withdraw amount: exactly <b>' +
           money(wdExact) + '</b> (' + planName(wdPlan.plan) +
           ' plan). Referral money is used first.</p>'
-        : '<p class="muted small">Minimum withdraw <b>' + money(wdShownMin) + '</b>' +
-          (wdMax != null && wdMax >= wdShownMin
-            ? ' • Maximum <b>' + money(wdMax) + '</b>' +
-              ' (referral balance only — buy a plan to withdraw work earnings)'
-            : '') +
-          '. Referral money is used first.</p>') +
+        : '<p class="muted small">Referral money is used first.</p>') +
       (wdBlocked
         ? '<p class="small" style="font-weight:700">' +
           esc(wdBlockedText) + '</p>'
@@ -2999,12 +2993,11 @@
       '</select></label>' +
       '<label class="field">Number<input type="tel" name="number" required maxlength="11" placeholder="01XXXXXXXXX"></label>' +
       '<label class="field">Amount (৳)<input type="number" name="amount" id="wdAmount" required min="' +
-      (wdExact != null ? wdExact : wdShownMin) + '"' +
-      (wdExact != null ? ' max="' + wdExact + '" value="' + wdExact + '" readonly'
-        : (wdMax != null && !wdBlocked ? ' max="' + wdMax + '"' : '')) +
+      (wdExact != null ? wdExact : 1) + '"' +
+      (wdExact != null ? ' max="' + wdExact + '" value="' + wdExact + '" readonly' : '') +
       (wdBlocked ? ' disabled' : '') +
       ' step="any" placeholder="' +
-      (wdExact != null ? wdExact : wdShownMin) + '"></label>' +
+      (wdExact != null ? wdExact : '') + '"></label>' +
       '</div><button class="btn" type="submit"' +
       (wdBlocked ? ' disabled' : '') +
       '>Send withdraw request</button></form></div>';
