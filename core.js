@@ -532,7 +532,7 @@
 
   function createDb() {
     return {
-      version: 18, settings: defaultSettings(), users: [], ledger: [],
+      version: 19, settings: defaultSettings(), users: [], ledger: [],
       referrals: [], claims: [], withdraws: [],
       quizQuestions: SEED_QUIZ.map(function (q, i) {
         return { id: 'quiz_' + (i + 1), question: q.question, options: q.options.slice(),
@@ -783,7 +783,14 @@
       db.settings.withdrawMaxProUltraXd = 8500;
     }
     if (!Array.isArray(db.fcmTokens)) db.fcmTokens = [];
-    db.version = 18;
+    // v53: referral bonus now releases on Telegram join only, so
+    // release any pending bonus whose referred user already joined.
+    if (oldVersion < 19) {
+      db.users.forEach(function (u) {
+        if (u.telegramJoined) maybePayReferral(db, u);
+      });
+    }
+    db.version = 19;
     return db;
   }
 
@@ -1196,20 +1203,16 @@
       }
     }
   }
-  // Referral bonus is held until the referred user joins Telegram AND
-  // completes a first earning action — this stops fake-account farming.
+  // v53: referral bonus is held until the referred user confirms
+  // Telegram join — that alone releases it, plan or no plan. (Task
+  // earning needs a plan, so requiring a first earning action left
+  // bonuses stuck forever for plan-less referred users.)
   function maybePayReferral(db, user, now) {
     if (!user || !user.telegramJoined) return;
     var pending = db.referrals.find(function (r) {
       return r.referredId === user.id && r.status === 'pending';
     });
     if (!pending) return;
-    var earned = db.claims.some(function (c) {
-      return c.userId === user.id && FIRST_EARN_KINDS[c.kind];
-    }) || db.planOrders.some(function (o) {
-      return o.userId === user.id && o.status === 'approved';
-    });
-    if (!earned) return;
     var referrer = findUser(db, pending.referrerId);
     // Re-check at release time, not only at signup: same IP or same
     // device as the referrer = fake-referral protection, never paid.
@@ -1219,6 +1222,9 @@
         user.signupDeviceHash === referrer.signupDeviceHash) pending.sameDevice = true;
     if (pending.sameNetwork || pending.sameDevice) return; // stays pending, never paid
     if (!referrer || referrer.banned) return; // stays pending
+    // Pay the current referralBonus setting (10 TK), not whatever
+    // amount was stored at signup.
+    pending.amount = round2(db.settings.referralBonus);
     pending.status = 'paid';
     pending.paidAt = new Date(now || Date.now()).toISOString();
     if (pending.amount > 0) {
@@ -4234,7 +4240,7 @@
   }
 
   function validateDb(db) {
-    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12 || db.version === 13 || db.version === 14 || db.version === 15 || db.version === 16 || db.version === 17 || db.version === 18) &&
+    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12 || db.version === 13 || db.version === 14 || db.version === 15 || db.version === 16 || db.version === 17 || db.version === 18 || db.version === 19) &&
       Array.isArray(db.users) && Array.isArray(db.ledger) &&
       db.settings && Array.isArray(db.quizQuestions) && Array.isArray(db.adTasks) &&
       Array.isArray(db.ytTasks) && Array.isArray(db.withdraws) && Array.isArray(db.claims));

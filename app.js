@@ -1812,7 +1812,7 @@
     html += luckyDrawCard() + contestCard() + refContestCard() + leaderboardCard() + promoCard() + apkDownloadCard() + supportCard();
     html += '<div class="card mt"><div class="row"><div class="grow">' +
       '<h3>Refer a friend, get ' + money(s.referralBonus) + '</h3>' +
-      '<p class="muted small" style="margin:0">When a friend opens an account with your code, joins Telegram and finishes their first earning task, ' +
+      '<p class="muted small" style="margin:0">When a friend opens an account with your code, joins Telegram, ' +
       money(s.referralBonus) + ' will be added to your balance.</p></div>' +
       '<button class="btn gold" data-action="go" data-view="refer">Refer now</button></div></div>';
     if (S.ledger.length) {
@@ -2497,7 +2497,7 @@
       (c.myCount || 0) + '</b>' +
       (c.myRank ? ' • Rank: <b>' + c.myRank + '</b>' : '') + '</p>' + rows + prev +
       '<p class="small muted mt">A referral counts when the bonus is paid ' +
-      '(friend joins Telegram and finishes a first earning task).</p></div>';
+      '(friend joins Telegram).</p></div>';
   }
 
   /* ---------- v9: article / share / gift views ---------- */
@@ -3038,8 +3038,7 @@
     var totalRefEarn = paid.reduce(function (sum, r) { return sum + r.amount; }, 0);
     var pendingAmount = pending.reduce(function (sum, r) { return sum + r.amount; }, 0);
     var html = '<h2 style="margin:2px 2px 12px">Earn by referring</h2>' +
-      '<div class="card center"><p class="muted" style="margin-top:0">When a friend opens an account with your code, joins Telegram<br>' +
-      'and finishes their first earning task, <b style="font-size:20px;color:var(--green-ink)">' + money(s.referralBonus) + '</b><br>' +
+      '<div class="card center"><p class="muted" style="margin-top:0">When a friend opens an account with your code, joins Telegram, <b style="font-size:20px;color:var(--green-ink)">' + money(s.referralBonus) + '</b><br>' +
       'will be added to your balance. Until then, the bonus stays pending.</p>' +
       '<div class="refer-code">' + esc(S.user.referralCode) + '</div>' +
       '<p><button class="btn plain small-btn" data-action="copy" data-text="' + esc(S.user.referralCode) + '">' + ICONS.copy + ' Copy code</button></p>' +
@@ -3065,7 +3064,7 @@
         return '<div class="list-row"><div class="grow"><div class="title">' + esc(r.referredName || 'New user') +
           ' ' + planChip(r.referredPlan) + '</div>' +
           '<div class="small muted">' + fmtDate(r.createdAt) +
-          (isPending ? ' • Waiting for Telegram join and first earning' : '') +
+          (isPending ? ' • Waiting for Telegram join' : '') +
           (r.commissionEarned ? ' • Commission earned ' + money(r.commissionEarned) : '') + '</div></div>' +
           (isPending
             ? '<span class="badge gold">Pending ' + money(r.amount) + '</span>'
