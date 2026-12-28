@@ -2914,7 +2914,7 @@
   }
 
   function walletView() {
-    var s = S.settings, u = S.user;
+    var u = S.user;
     var html = '<h2 style="margin:2px 2px 12px">Wallet</h2>' +
       '<div class="card wallet-card ' + planThemeClass(currentPlan() && currentPlan().plan) +
       '"><div class="label">Current balance ' + planBadge() + '</div>' +
@@ -2925,47 +2925,11 @@
       money(S.referralBalance || 0) + '</div><div class="t">Referral balance</div></div>' +
       '<div><div class="n">' + money(S.workBalance || 0) +
       '</div><div class="t">Plan / work balance</div></div></div></div>';
-    var wdMax = S.maxWithdrawForUser == null ? null : Number(S.maxWithdrawForUser);
-    var wdShownMin = S.minWithdrawForUser == null
-      ? (s.minWithdraw == null ? 20 : s.minWithdraw)
-      : S.minWithdrawForUser;
-    var wdPlan = currentPlan();
-    // Never render max < min on the amount input: a free user
-    // with referral balance below the minimum (e.g. 0) would
-    // get the browser error "Minimum value (20) must be less
-    // than maximum value (0)". Block the form with clear text
-    // instead, and only set a max attribute when it is valid.
-    var wdLocked = !!S.withdrawLocked;
-    var wdUnlockDate = S.withdrawUnlockAt
-      ? String(S.withdrawUnlockAt).slice(0, 10) : '';
-    var wdExact = S.exactWithdrawAmount == null
-      ? (wdPlan ? wdMax : null) : Number(S.exactWithdrawAmount);
-    var wdBlocked = wdLocked || (wdMax != null && wdMax < wdShownMin) ||
-      (wdExact != null && (u.balance || 0) < wdExact);
-    var wdBlockedText = wdLocked
-      ? 'Withdraw will open on ' + wdUnlockDate +
-        '. Please wait until then.'
-      : !wdBlocked ? ''
-      : wdExact != null ? 'Your balance must reach exactly ' +
-          money(wdExact) + ' to withdraw with your plan.'
-      : wdPlan ? 'Maximum withdraw for your plan is below the minimum.'
-      : S.withdrawTodayUsed
-        ? 'You already made a withdraw request today. Referral withdraw is once per day.'
-        : 'You need at least ' + money(20) +
-          ' referral balance to withdraw without a plan. Buy a plan to withdraw work earnings.';
+    // v61: no rule explanations on the page. The form is
+    // always usable; if a submit is blocked, the server/core
+    // error toast explains (buy a plan / exact amount needed).
     html += '<div class="card" style="position:relative"><img class="card-logo-badge" src="logo-192.png" alt=""><h3>Withdraw money</h3>' +
-      (wdExact != null
-        ? '<p class="muted small">Withdraw amount: exactly <b>' +
-          money(wdExact) + '</b> (' + planName(wdPlan.plan) +
-          ' plan). Referral money is used first.</p>'
-        : '<p class="muted small">Referral withdraw without a plan: minimum <b>' +
-          money(20) + '</b>, maximum <b>' + money(100) +
-          '</b>, once per day. Work balance withdraw needs a plan.</p>') +
-      (wdBlocked
-        ? '<p class="small" style="font-weight:700">' +
-          esc(wdBlockedText) + '</p>'
-        : '') +
-      '<form data-form="withdraw">' +
+      '<form data-form="withdraw" novalidate>' +
       '<div class="field"><span class="field-label">Method</span>' +
       '<div class="wd-methods" role="radiogroup" aria-label="Withdraw method">' +
       '<label class="wd-method wd-method-recharge wd-method-main"><input type="radio" name="method" value="recharge" checked>' +
@@ -2981,17 +2945,10 @@
       '<label class="field" id="wdOperatorWrap">Operator<select name="operator" id="wdOperator">' +
       C.RECHARGE_OPERATORS.map(function (op) { return '<option value="' + op + '">' + op + '</option>'; }).join('') +
       '</select></label>' +
-      '<label class="field">Number<input type="tel" name="number" required maxlength="11" placeholder="01XXXXXXXXX"></label>' +
-      '<label class="field">Amount (৳)<input type="number" name="amount" id="wdAmount" required min="' +
-      (wdExact != null ? wdExact : 20) + '"' +
-      (wdExact != null ? ' max="' + wdExact + '" value="' + wdExact + '" readonly'
-        : ' max="100"') +
-      (wdBlocked ? ' disabled' : '') +
-      ' step="any" placeholder="' +
-      (wdExact != null ? wdExact : '20') + '"></label>' +
-      '</div><button class="btn" type="submit"' +
-      (wdBlocked ? ' disabled' : '') +
-      '>Send withdraw request</button></form></div>';
+      '<label class="field">Number<input type="tel" name="number" maxlength="11" placeholder="01XXXXXXXXX"></label>' +
+      '<label class="field">Amount (৳)<input type="number" name="amount" id="wdAmount" step="any" inputmode="decimal">' +
+      '<span class="hint" style="display:block;margin-top:5px">Enter how much you want to withdraw.</span></label>' +
+      '</div><button class="btn" type="submit">Send withdraw request</button></form></div>';
     if (S.withdraws.length) {
       html += '<div class="card"><h3>Withdraw history</h3>' + S.withdraws.map(function (w) {
         var badge = w.status === 'paid' ? '<span class="badge green">Paid</span>'
