@@ -496,11 +496,11 @@
       planPlusBonusPercent: 10, planProBonusPercent: 25,
       planPremiumBonusPercent: 50, planUltraBonusPercent: 100,
       planProUltraBonusPercent: 150, planProUltraXdBonusPercent: 200,
-      // v51: daily earning cap equals the full plan amount,
-      // so a user can earn it all in one day.
-      dailyCapPlus: 500, dailyCapPro: 900, dailyCapPremium: 1900,
-      dailyCapUltra: 3800, dailyCapProUltra: 9500,
-      dailyCapProUltraXd: 8500,
+      // v60: one hidden daily earning cap for everyone
+      // (free + every plan); the UI shows Unlimited.
+      dailyCapPlus: 500, dailyCapPro: 500, dailyCapPremium: 500,
+      dailyCapUltra: 500, dailyCapProUltra: 500,
+      dailyCapProUltraXd: 500,
       // v51: exact withdraw amount per plan.
       withdrawMaxPlus: 500, withdrawMaxPro: 900,
       withdrawMaxPremium: 1900, withdrawMaxUltra: 3800,
@@ -517,7 +517,7 @@
       otpEnabled: false,
       planDurationDays: 30, planPaymentNumber: '', planPaymentMethod: 'bKash',
       planBkashNumber: '', planNagadNumber: '',
-      dailyEarningCap: 100, withdrawMinAccountDays: 0,
+      dailyEarningCap: 500, withdrawMinAccountDays: 0,
       withdrawMinReferrals: 0, withdrawCooldownDays: 0,
       taskCooldownSeconds: 10, quizWrongLimit: 3,
       refContestPrize1: 300, refContestPrize2: 150, refContestPrize3: 75,
@@ -541,7 +541,7 @@
 
   function createDb() {
     return {
-      version: 21, settings: defaultSettings(), users: [], ledger: [],
+      version: 22, settings: defaultSettings(), users: [], ledger: [],
       referrals: [], claims: [], withdraws: [],
       quizQuestions: SEED_QUIZ.map(function (q, i) {
         return { id: 'quiz_' + (i + 1), question: q.question, options: q.options.slice(),
@@ -811,7 +811,16 @@
         if (u.telegramJoined) maybePayReferral(db, u);
       });
     }
-    db.version = 21;
+    // v60: hidden daily cap 500 for free + every plan.
+    if (oldVersion < 22) {
+      db.settings.dailyEarningCap = 500;
+      db.settings.dailyCapPlus = 500; db.settings.dailyCapPro = 500;
+      db.settings.dailyCapPremium = 500;
+      db.settings.dailyCapUltra = 500;
+      db.settings.dailyCapProUltra = 500;
+      db.settings.dailyCapProUltraXd = 500;
+    }
+    db.version = 22;
     return db;
   }
 
@@ -920,7 +929,7 @@
     var cap = effectiveEarningCap(db, userId, now);
     if (!(cap > 0) || !(amount > 0)) return null;
     if (earnedToday(db, userId, now) + amount > cap) {
-      return 'You have reached today\'s earning limit. You can earn again tomorrow.';
+      return 'Please try again tomorrow.';
     }
     return null;
   }
@@ -952,11 +961,11 @@
   }
   var PLANS = [
     { id: 'plus', name: 'Plus', priceKey: 'planPlusPrice', bonusKey: 'planPlusBonusPercent', capKey: 'dailyCapPlus', capDefault: 500, withdrawMaxKey: 'withdrawMaxPlus', withdrawMaxDefault: 500 },
-    { id: 'pro', name: 'Pro', priceKey: 'planProPrice', bonusKey: 'planProBonusPercent', capKey: 'dailyCapPro', capDefault: 900, withdrawMaxKey: 'withdrawMaxPro', withdrawMaxDefault: 900 },
-    { id: 'premium', name: 'Premium', priceKey: 'planPremiumPrice', bonusKey: 'planPremiumBonusPercent', capKey: 'dailyCapPremium', capDefault: 1900, withdrawMaxKey: 'withdrawMaxPremium', withdrawMaxDefault: 1900 },
-    { id: 'ultra', name: 'Ultra', priceKey: 'planUltraPrice', bonusKey: 'planUltraBonusPercent', capKey: 'dailyCapUltra', capDefault: 3800, withdrawMaxKey: 'withdrawMaxUltra', withdrawMaxDefault: 3800 },
-    { id: 'proultra', name: 'Pro Ultra', priceKey: 'planProUltraPrice', bonusKey: 'planProUltraBonusPercent', capKey: 'dailyCapProUltra', capDefault: 9500, withdrawMaxKey: 'withdrawMaxProUltra', withdrawMaxDefault: 9500 },
-    { id: 'proultraxd', name: 'Pro Ultra XD', priceKey: 'planProUltraXdPrice', bonusKey: 'planProUltraXdBonusPercent', capKey: 'dailyCapProUltraXd', capDefault: 8500, withdrawMaxKey: 'withdrawMaxProUltraXd', withdrawMaxDefault: 8500 }
+    { id: 'pro', name: 'Pro', priceKey: 'planProPrice', bonusKey: 'planProBonusPercent', capKey: 'dailyCapPro', capDefault: 500, withdrawMaxKey: 'withdrawMaxPro', withdrawMaxDefault: 900 },
+    { id: 'premium', name: 'Premium', priceKey: 'planPremiumPrice', bonusKey: 'planPremiumBonusPercent', capKey: 'dailyCapPremium', capDefault: 500, withdrawMaxKey: 'withdrawMaxPremium', withdrawMaxDefault: 1900 },
+    { id: 'ultra', name: 'Ultra', priceKey: 'planUltraPrice', bonusKey: 'planUltraBonusPercent', capKey: 'dailyCapUltra', capDefault: 500, withdrawMaxKey: 'withdrawMaxUltra', withdrawMaxDefault: 3800 },
+    { id: 'proultra', name: 'Pro Ultra', priceKey: 'planProUltraPrice', bonusKey: 'planProUltraBonusPercent', capKey: 'dailyCapProUltra', capDefault: 500, withdrawMaxKey: 'withdrawMaxProUltra', withdrawMaxDefault: 9500 },
+    { id: 'proultraxd', name: 'Pro Ultra XD', priceKey: 'planProUltraXdPrice', bonusKey: 'planProUltraXdBonusPercent', capKey: 'dailyCapProUltraXd', capDefault: 500, withdrawMaxKey: 'withdrawMaxProUltraXd', withdrawMaxDefault: 8500 }
   ];
   function planDef(planId) {
     return PLANS.find(function (x) { return x.id === planId; }) || null;
@@ -995,12 +1004,9 @@
     var a = activePlan(db, user, now);
     return a ? a.id : 'free';
   }
-  // Daily earning cap per plan (TK/day, admin-editable settings):
-  // Plus 10, Pro 20, Premium 40, Ultra 80, Pro Ultra 100,
-  // Pro Ultra XD 233 (v39 -- reaching the plan withdraw maximum
-  // takes about 15 days). Free task earning needs a plan; the
-  // free value (dailyEarningCap) only matters if the owner turns
-  // the plan lock off. Plan/campaign bonus counts toward the cap
+  // Daily earning cap (TK/day, admin-editable settings): v60 one
+  // hidden cap for free + every plan; UI shows Unlimited.
+  // Plan/campaign bonus counts toward the cap
   // and is trimmed at it. Daily task-count limits scale by the
   // plan withdraw maximum /100, capped at x3 (Free x1, Plus x1.5,
   // Pro and above x3), so lowering the daily cap did not shrink
@@ -1673,7 +1679,7 @@
     if (!user.telegramJoined) return { error: 'Join the Telegram channel first, then you can start earning.' };
     var cap = effectiveEarningCap(db, userId, now);
     if (cap > 0 && earnedToday(db, userId, now) >= cap) {
-      return { error: 'You have reached today\'s earning limit. You can earn again tomorrow.' };
+      return { error: 'Please try again tomorrow.' };
     }
     return { user: user };
   }
@@ -4275,7 +4281,7 @@
   }
 
   function validateDb(db) {
-    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12 || db.version === 13 || db.version === 14 || db.version === 15 || db.version === 16 || db.version === 17 || db.version === 18 || db.version === 19 || db.version === 20 || db.version === 21) &&
+    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12 || db.version === 13 || db.version === 14 || db.version === 15 || db.version === 16 || db.version === 17 || db.version === 18 || db.version === 19 || db.version === 20 || db.version === 21 || db.version === 22) &&
       Array.isArray(db.users) && Array.isArray(db.ledger) &&
       db.settings && Array.isArray(db.quizQuestions) && Array.isArray(db.adTasks) &&
       Array.isArray(db.ytTasks) && Array.isArray(db.withdraws) && Array.isArray(db.claims));
