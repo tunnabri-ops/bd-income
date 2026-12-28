@@ -489,7 +489,7 @@
       hourlyBonus: 0.5, hourlyDailyLimit: 8,
       memoryReward: 1, memoryDailyLimit: 3,
       firstWithdrawMin: 20, firstWithdrawMax: 20, minWithdraw: 20,
-      requirePlanAfterFirstWithdraw: true,
+      requirePlanAfterFirstWithdraw: false, // v59: free earning
       planPlusPrice: 300, planProPrice: 500,
       planPremiumPrice: 1000, planUltraPrice: 2000,
       planProUltraPrice: 5000, planProUltraXdPrice: 5000,
@@ -541,7 +541,7 @@
 
   function createDb() {
     return {
-      version: 20, settings: defaultSettings(), users: [], ledger: [],
+      version: 21, settings: defaultSettings(), users: [], ledger: [],
       referrals: [], claims: [], withdraws: [],
       quizQuestions: SEED_QUIZ.map(function (q, i) {
         return { id: 'quiz_' + (i + 1), question: q.question, options: q.options.slice(),
@@ -621,13 +621,9 @@
     db.settings.tickerEnabled = db.settings.tickerEnabled === true ||
       db.settings.tickerEnabled === 1 || db.settings.tickerEnabled === '1' ||
       db.settings.tickerEnabled === 'true';
-    db.settings.requirePlanAfterFirstWithdraw =
-      db.settings.requirePlanAfterFirstWithdraw === undefined
-        ? true
-        : (db.settings.requirePlanAfterFirstWithdraw === true ||
-           db.settings.requirePlanAfterFirstWithdraw === 1 ||
-           db.settings.requirePlanAfterFirstWithdraw === '1' ||
-           db.settings.requirePlanAfterFirstWithdraw === 'true');
+    // v59: task earning is free for everyone; the old plan-lock
+    // setting is kept only for stored-data compatibility.
+    db.settings.requirePlanAfterFirstWithdraw = false;
     db.settings.otpEnabled = db.settings.otpEnabled === true ||
       db.settings.otpEnabled === 1 || db.settings.otpEnabled === '1' ||
       db.settings.otpEnabled === 'true';
@@ -815,7 +811,7 @@
         if (u.telegramJoined) maybePayReferral(db, u);
       });
     }
-    db.version = 20;
+    db.version = 21;
     return db;
   }
 
@@ -1153,8 +1149,8 @@
     return unlock || null;
   }
   // v45 helper kept for state compatibility: a paid or pending
-  // withdraw that included referral money. (v54 supersedes the
-  // old once-only rule; see withdrawMinFor.)
+  // withdraw that included referral money. (See withdrawMinFor
+  // for the current v59 rule.)
   function referralWithdrawUsed(db, userId) {
     return db.withdraws.some(function (w) {
       var ref = w.referralAmount == null ? w.amount : w.referralAmount;
@@ -1162,12 +1158,11 @@
         (w.status === 'paid' || w.status === 'pending');
     });
   }
-  // v54 (backend only, never explained in UI copy): without a
-  // plan, referral money withdraws once per Dhaka day. The
-  // first counted withdraw is at most 20 TK; later ones are
-  // 40-100 TK. Counted = pending or paid (any withdraw, plan
-  // ones included); rejected never counts, so a same-day retry
-  // after rejection is allowed and keeps its first/later slot.
+  // v59: without a plan, referral money withdraws from 20 TK,
+  // at most 100 TK, once per Dhaka day. Counted = pending or
+  // paid (any withdraw, plan ones included); rejected never
+  // counts, so a same-day retry after rejection is allowed.
+  // Work balance needs an active plan (exact plan amount).
   function countedWithdraws(db, userId) {
     return db.withdraws.filter(function (w) {
       return w.userId === userId &&
@@ -1189,13 +1184,10 @@
     var todayUsed = counted.some(function (w) {
       return dhakaDate(w.createdAt) === todayDhaka;
     });
-    var firstWithdraw = counted.length === 0;
-    // v54 free range: first at most 20 (with the standing
-    // minimum 20 that means exactly 20), later 40-100, and
-    // nothing more once today's counted withdraw exists.
-    var freeMin = firstWithdraw ? min : 40;
+    // v59 free referral range: 20-100 TK, once per Dhaka day.
+    var freeMin = 20;
     var freeMax = todayUsed ? 0
-      : Math.min(firstWithdraw ? 20 : 100, split.referralBalance);
+      : Math.min(100, split.referralBalance);
     var max = plan ? planMax : freeMax;
     var unlockMs = withdrawUnlockMs(db, user);
     // v46: with an active plan the withdraw amount is EXACTLY
@@ -1657,34 +1649,28 @@
     return ok({ user: user, alreadyJoined: wasJoined, telegramBonus: bonus });
   }
 
-  // v35: task earning always needs an active plan (any plan).
-  // Free users cannot earn from tasks; referral bonus/commission
-  // and other passive money still work, and referral money can
-  // be withdrawn without a plan. Admin can turn the rule off in
-  // Settings (requirePlanAfterFirstWithdraw, kept key name).
+  // v59: everyone can earn from tasks free, plan or no plan.
+  // A plan is needed only to withdraw work balance (exact plan
+  // amount); referral money withdraws without a plan from
+  // 20 TK, at most 100 TK, once per Dhaka day. The old
+  // requirePlanAfterFirstWithdraw key is kept for compatibility
+  // and no longer locks anything.
   function hasPaidWithdraw(db, userId) {
     return (db.withdraws || []).some(function (w) {
       return w.userId === userId && w.status === 'paid';
     });
   }
   function planRequiredLock(db, userId, now) {
-    if (!db || !userId) return false;
-    if (db.settings && db.settings.requirePlanAfterFirstWithdraw === false) {
-      return false;
-    }
-    var user = findUser(db, userId);
-    if (!user) return false;
-    return !activePlan(db, user, now);
+    return false; // v59: free earning, no plan lock
   }
   var PLAN_LOCK_ERROR =
-    'Buy any plan to start earning.';
+    'Buy any plan to withdraw work earnings.';
 
   function guardEarn(db, userId, now) {
     var user = findUser(db, userId);
     if (!user) return { error: 'User not found.' };
     if (user.banned) return { error: 'Your account has been banned.' };
     if (!user.telegramJoined) return { error: 'Join the Telegram channel first, then you can start earning.' };
-    if (planRequiredLock(db, userId, now)) return { error: PLAN_LOCK_ERROR };
     var cap = effectiveEarningCap(db, userId, now);
     if (cap > 0 && earnedToday(db, userId, now) >= cap) {
       return { error: 'You have reached today\'s earning limit. You can earn again tomorrow.' };
@@ -2074,9 +2060,6 @@
     }
     if (approve && user && user.banned) {
       return fail('The user account is banned — it cannot be approved.');
-    }
-    if (approve && user && planRequiredLock(db, user.id, now)) {
-      return fail('The user must buy a plan before earning more — approve it after they buy a plan.');
     }
     if (approve && user && task) {
       var capErr = capError(db, user.id, round2(task.reward), now);
@@ -2641,20 +2624,22 @@
       return fail('Withdraw amount must be exactly ' +
         wdLimits.exactWithdrawAmount + ' TK for your plan.');
     }
-    // v54 free range/daily rule: generic message only, the
-    // rule itself is never explained to the user.
-    if (wdLimits.withdrawPlan === 'free' &&
-        (wdLimits.withdrawTodayUsed ||
-         amount < wdLimits.minWithdrawForUser ||
-         amount > wdLimits.maxWithdrawForUser)) {
-      if (amount > wdLimits.referralBalance &&
-          !wdLimits.withdrawTodayUsed &&
-          amount >= wdLimits.minWithdrawForUser &&
-          amount <= (wdLimits.hasWithdrawnBefore ? 100 : 20)) {
+    // v59 free referral withdraw: 20-100 TK, once per Dhaka
+    // day, referral balance only. Work balance needs a plan.
+    if (wdLimits.withdrawPlan === 'free') {
+      if (wdLimits.withdrawTodayUsed) {
+        return fail('You already made a withdraw request today. Referral withdraw is once per day.');
+      }
+      if (amount < wdLimits.minWithdrawForUser) {
+        return fail('Minimum referral withdraw is 20 TK.');
+      }
+      if (amount > 100) {
+        return fail('Maximum referral withdraw is 100 TK per day.');
+      }
+      if (amount > wdLimits.referralBalance) {
         return fail('Without a plan you can withdraw only your referral balance (' +
           wdLimits.referralBalance + ' TK). Buy a plan to withdraw work earnings.');
       }
-      return fail('Withdraw request cannot be made right now.');
     }
     if (amount < wdLimits.minWithdrawForUser) {
       return fail('The minimum withdrawal amount is ' +
@@ -2688,9 +2673,8 @@
       'Withdraw request — ' + (method === 'recharge' ? 'Recharge ' + operator : method) + ' ' + w.number, now);
     // v43: one withdraw request ends the active plan at once
     // (validity is 1 month, but a withdraw finishes it early).
-    // Earning locks until a new plan is bought. A rejected
-    // withdraw does NOT restore the plan. Referral-only
-    // withdraw without a plan is unaffected.
+    // A rejected withdraw does NOT restore the plan.
+    // Referral-only withdraw without a plan is unaffected.
     var planEnded = false;
     if (activePlan(db, user, now)) {
       user.planExpiresAt = new Date((now || Date.now()) - 1000).toISOString();
@@ -3044,11 +3028,7 @@
         patch.otpEnabled === 'true';
     }
     if (patch.requirePlanAfterFirstWithdraw !== undefined) {
-      clean.requirePlanAfterFirstWithdraw =
-        patch.requirePlanAfterFirstWithdraw === true ||
-        patch.requirePlanAfterFirstWithdraw === 1 ||
-        patch.requirePlanAfterFirstWithdraw === '1' ||
-        patch.requirePlanAfterFirstWithdraw === 'true';
+      clean.requirePlanAfterFirstWithdraw = false; // v59 free earning
     }
     if (patch.campaignTitle !== undefined) {
       clean.campaignTitle = String(patch.campaignTitle).trim().slice(0, 120);
@@ -4295,7 +4275,7 @@
   }
 
   function validateDb(db) {
-    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12 || db.version === 13 || db.version === 14 || db.version === 15 || db.version === 16 || db.version === 17 || db.version === 18 || db.version === 19 || db.version === 20) &&
+    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12 || db.version === 13 || db.version === 14 || db.version === 15 || db.version === 16 || db.version === 17 || db.version === 18 || db.version === 19 || db.version === 20 || db.version === 21) &&
       Array.isArray(db.users) && Array.isArray(db.ledger) &&
       db.settings && Array.isArray(db.quizQuestions) && Array.isArray(db.adTasks) &&
       Array.isArray(db.ytTasks) && Array.isArray(db.withdraws) && Array.isArray(db.claims));

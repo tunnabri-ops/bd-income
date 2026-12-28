@@ -666,15 +666,8 @@
         state.withdrawLocked = !!(unlockMs &&
           unlockMs > Date.now());
       }
-      if (state.planRequiredLock === undefined) {
-        var lockSetting = state.settings.requirePlanAfterFirstWithdraw;
-        var lockOn = !(lockSetting === false || lockSetting === 0 ||
-          lockSetting === '0' || lockSetting === 'false');
-        var lockActivePlan = state.user.plan &&
-          state.user.plan !== 'free' && state.user.planExpiresAt &&
-          new Date(state.user.planExpiresAt) > new Date();
-        state.planRequiredLock = !!(lockOn && !lockActivePlan);
-      }
+      // v59: free earning for everyone, no plan lock.
+      state.planRequiredLock = false;
     }
     if (!state.planInfo && state.user) {
       var active = state.user.plan && state.user.plan !== 'free' &&
@@ -1553,23 +1546,14 @@
         ' — valid until ' + fmtDate(cur.expiresAt)
       : 'Current plan: Free';
   }
-  // v35: earning always needs a plan; referral money is open.
-  function planLockCard() {
-    if (!S.planRequiredLock) return '';
-    return '<div class="card plan-lock-card" style="position:relative;padding-right:44px">' +
-      '<img class="card-logo-badge" src="logo-192.png" alt=""><div class="row">' +
-      '<span class="ic plan-ic">' + ICONS.crown + '</span>' +
-      '<div class="grow"><h3 style="margin:0">Buy any plan to start earning.</h3></div>' +
-      '<button class="btn gold small-btn" data-action="go" data-view="plans">View plans</button>' +
-      '</div></div>';
-  }
+  // v59: no plan-lock card; everyone earns free.
   // v42: plan offer card on Home (where the Telegram card was);
   // the Telegram card now sits where the plan-lock card was.
   function planOfferCard() {
     return '<div class="card plan-offer-card">' +
       '<img class="card-logo-badge" src="logo-192.png" alt=""><div class="row">' +
       '<span class="ic plan-ic">' + ICONS.crown + '</span>' +
-      '<div class="grow"><h3 style="margin:0">Plan অফার — plan কিনে ইনকাম শুরু করো!</h3>' +
+      '<div class="grow"><h3 style="margin:0">Plan অফার — plan কিনে বেশি ইনকাম করো!</h3>' +
       '<div class="plan-offers">' +
       '<span class="plan-offer">৩০০ টাকায় <b>৫০০ টাকা</b></span>' +
       '<span class="plan-offer">৫০০ টাকায় <b>৯০০ টাকা</b></span>' +
@@ -1641,7 +1625,7 @@
       '<p class="small muted" style="margin:4px 0 12px">No extra bonus<br>' +
       '<b>' + plural(quizDailyLimitForPlan('free'), 'quiz') +
       '</b> a day • daily task limits <b>x1</b><br>' +
-      'Buy any plan to start earning.</p>' +
+      'Earn free. Buy a plan to withdraw work earnings.</p>' +
       '<button class="btn plain block" disabled>' +
       (!cur ? 'Current plan: Free' : 'Free plan') + '</button></div>';
     html += PLAN_DEFS.filter(function(d){return d.id!=='proultraxd';}).map(function (d) {
@@ -1904,7 +1888,7 @@
     else if (earnTab === 'puzzle') body = puzzleView();
     else if (earnTab === 'poll') body = pollView();
     return '<h2 style="margin:2px 2px 12px">Earn</h2>' + capLine() +
-      planLockCard() + earnCategoryBar() + body;
+      earnCategoryBar() + body;
   }
 
 
@@ -2974,13 +2958,18 @@
       : wdExact != null ? 'Your balance must reach exactly ' +
           money(wdExact) + ' to withdraw with your plan.'
       : wdPlan ? 'Maximum withdraw for your plan is below the minimum.'
-      : 'Withdraw is not available right now.';
+      : S.withdrawTodayUsed
+        ? 'You already made a withdraw request today. Referral withdraw is once per day.'
+        : 'You need at least ' + money(20) +
+          ' referral balance to withdraw without a plan. Buy a plan to withdraw work earnings.';
     html += '<div class="card" style="position:relative"><img class="card-logo-badge" src="logo-192.png" alt=""><h3>Withdraw money</h3>' +
       (wdExact != null
         ? '<p class="muted small">Withdraw amount: exactly <b>' +
           money(wdExact) + '</b> (' + planName(wdPlan.plan) +
           ' plan). Referral money is used first.</p>'
-        : '<p class="muted small">Referral money is used first.</p>') +
+        : '<p class="muted small">Referral withdraw without a plan: minimum <b>' +
+          money(20) + '</b>, maximum <b>' + money(100) +
+          '</b>, once per day. Work balance withdraw needs a plan.</p>') +
       (wdBlocked
         ? '<p class="small" style="font-weight:700">' +
           esc(wdBlockedText) + '</p>'
@@ -3003,11 +2992,12 @@
       '</select></label>' +
       '<label class="field">Number<input type="tel" name="number" required maxlength="11" placeholder="01XXXXXXXXX"></label>' +
       '<label class="field">Amount (৳)<input type="number" name="amount" id="wdAmount" required min="' +
-      (wdExact != null ? wdExact : 1) + '"' +
-      (wdExact != null ? ' max="' + wdExact + '" value="' + wdExact + '" readonly' : '') +
+      (wdExact != null ? wdExact : 20) + '"' +
+      (wdExact != null ? ' max="' + wdExact + '" value="' + wdExact + '" readonly'
+        : ' max="100"') +
       (wdBlocked ? ' disabled' : '') +
       ' step="any" placeholder="' +
-      (wdExact != null ? wdExact : '') + '"></label>' +
+      (wdExact != null ? wdExact : '20') + '"></label>' +
       '</div><button class="btn" type="submit"' +
       (wdBlocked ? ' disabled' : '') +
       '>Send withdraw request</button></form></div>';
@@ -3051,7 +3041,7 @@
       '<p class="small" style="margin:8px 0 0"><b>Unlimited referrals</b> — refer as many people as you want, with a plan or without a plan. Referral bonus and commission always work. ' +
       'When your referred friend buys a plan for the first time, you also get <b>' +
       money(s.refPlanBonus == null ? 30 : s.refPlanBonus) +
-      ' referral plan bonus</b>. Referral money can be withdrawn without a plan.</p>' +
+      ' referral plan bonus</b>. Referral money can be withdrawn without a plan (minimum ' + money(20) + ', maximum ' + money(100) + ', once per day).</p>' +
       '<hr class="sep"><p style="margin:0">On top of that, you will earn <b>' +
       (s.referralCommissionPercent == null ? 5 : s.referralCommissionPercent) +
       '% commission</b> on every earning of a friend you referred.<br>Total commission earned so far <b>' +
@@ -3995,10 +3985,6 @@
       numField('refPlanBonus', 'Referral plan bonus (৳) — referred user first plan buy', s.refPlanBonus == null ? 30 : s.refPlanBonus) +
       numField('telegramBonusMin', 'Telegram join bonus minimum (৳)', s.telegramBonusMin == null ? 7 : s.telegramBonusMin, '1') +
       numField('telegramBonusMax', 'Telegram join bonus maximum (৳)', s.telegramBonusMax == null ? 10 : s.telegramBonusMax, '1') +
-      '<label class="field">Plan required to earn <span class="hint">(On: task earning needs an active plan; referral income and referral withdraw still work without a plan)</span>' +
-      '<select name="requirePlanAfterFirstWithdraw">' +
-      '<option value="1"' + (s.requirePlanAfterFirstWithdraw === false || s.requirePlanAfterFirstWithdraw === 0 || s.requirePlanAfterFirstWithdraw === '0' || s.requirePlanAfterFirstWithdraw === 'false' ? '' : ' selected') + '>On — plan required</option>' +
-      '<option value="0"' + (s.requirePlanAfterFirstWithdraw === false || s.requirePlanAfterFirstWithdraw === 0 || s.requirePlanAfterFirstWithdraw === '0' || s.requirePlanAfterFirstWithdraw === 'false' ? ' selected' : '') + '>Off — free earning always</option></select></label>' +
       numField('minWithdraw', 'Minimum withdraw (৳)', s.minWithdraw) +
       numField('quizReward', 'Quiz per correct answer (৳)', s.quizReward) +
       numField('quizDailyFree', 'Daily quizzes — Free plan', s.quizDailyFree == null ? 10 : s.quizDailyFree, '1') +
@@ -5637,7 +5623,7 @@
         referralCommissionPercent: Number(get('referralCommissionPercent')),
         contestPrize1: Number(get('contestPrize1')), contestPrize2: Number(get('contestPrize2')),
         contestPrize3: Number(get('contestPrize3')),
-        requirePlanAfterFirstWithdraw: get('requirePlanAfterFirstWithdraw') === '1',
+        requirePlanAfterFirstWithdraw: false, // v59 free earning
         planPlusPrice: Number(get('planPlusPrice')),
         planPlusBonusPercent: Number(get('planPlusBonusPercent')),
         planProPrice: Number(get('planProPrice')),
