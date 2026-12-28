@@ -490,21 +490,21 @@
       memoryReward: 1, memoryDailyLimit: 3,
       firstWithdrawMin: 20, firstWithdrawMax: 20, minWithdraw: 20,
       requirePlanAfterFirstWithdraw: true,
-      planPlusPrice: 100, planProPrice: 200,
-      planPremiumPrice: 500, planUltraPrice: 1000,
-      planProUltraPrice: 2000, planProUltraXdPrice: 5000,
+      planPlusPrice: 300, planProPrice: 500,
+      planPremiumPrice: 1000, planUltraPrice: 2000,
+      planProUltraPrice: 5000, planProUltraXdPrice: 5000,
       planPlusBonusPercent: 10, planProBonusPercent: 25,
       planPremiumBonusPercent: 50, planUltraBonusPercent: 100,
       planProUltraBonusPercent: 150, planProUltraXdBonusPercent: 200,
       // v51: daily earning cap equals the full plan amount,
       // so a user can earn it all in one day.
-      dailyCapPlus: 150, dailyCapPro: 300, dailyCapPremium: 800,
-      dailyCapUltra: 1800, dailyCapProUltra: 3600,
+      dailyCapPlus: 500, dailyCapPro: 900, dailyCapPremium: 1900,
+      dailyCapUltra: 3800, dailyCapProUltra: 9500,
       dailyCapProUltraXd: 8500,
       // v51: exact withdraw amount per plan.
-      withdrawMaxPlus: 150, withdrawMaxPro: 300,
-      withdrawMaxPremium: 800, withdrawMaxUltra: 1800,
-      withdrawMaxProUltra: 3600, withdrawMaxProUltraXd: 8500,
+      withdrawMaxPlus: 500, withdrawMaxPro: 900,
+      withdrawMaxPremium: 1900, withdrawMaxUltra: 3800,
+      withdrawMaxProUltra: 9500, withdrawMaxProUltraXd: 8500,
       // v39: withdraw opens 4 days after registration, and for
       // existing users 4 days after the v39 go-live moment
       // (withdrawUnlockAt, set by the migration / local upgrade;
@@ -541,7 +541,7 @@
 
   function createDb() {
     return {
-      version: 19, settings: defaultSettings(), users: [], ledger: [],
+      version: 20, settings: defaultSettings(), users: [], ledger: [],
       referrals: [], claims: [], withdraws: [],
       quizQuestions: SEED_QUIZ.map(function (q, i) {
         return { id: 'quiz_' + (i + 1), question: q.question, options: q.options.slice(),
@@ -792,6 +792,22 @@
       db.settings.withdrawMaxProUltraXd = 8500;
     }
     if (!Array.isArray(db.fcmTokens)) db.fcmTokens = [];
+    // v58: five plans from 300 (XD hidden, existing holders keep 8500).
+    if (oldVersion < 20) {
+      db.settings.planPlusPrice = 300; db.settings.planProPrice = 500;
+      db.settings.planPremiumPrice = 1000;
+      db.settings.planUltraPrice = 2000;
+      db.settings.planProUltraPrice = 5000;
+      db.settings.dailyCapPlus = 500; db.settings.dailyCapPro = 900;
+      db.settings.dailyCapPremium = 1900;
+      db.settings.dailyCapUltra = 3800;
+      db.settings.dailyCapProUltra = 9500;
+      db.settings.withdrawMaxPlus = 500;
+      db.settings.withdrawMaxPro = 900;
+      db.settings.withdrawMaxPremium = 1900;
+      db.settings.withdrawMaxUltra = 3800;
+      db.settings.withdrawMaxProUltra = 9500;
+    }
     // v53: referral bonus now releases on Telegram join only, so
     // release any pending bonus whose referred user already joined.
     if (oldVersion < 19) {
@@ -799,7 +815,7 @@
         if (u.telegramJoined) maybePayReferral(db, u);
       });
     }
-    db.version = 19;
+    db.version = 20;
     return db;
   }
 
@@ -939,11 +955,11 @@
     return null;
   }
   var PLANS = [
-    { id: 'plus', name: 'Plus', priceKey: 'planPlusPrice', bonusKey: 'planPlusBonusPercent', capKey: 'dailyCapPlus', capDefault: 150, withdrawMaxKey: 'withdrawMaxPlus', withdrawMaxDefault: 150 },
-    { id: 'pro', name: 'Pro', priceKey: 'planProPrice', bonusKey: 'planProBonusPercent', capKey: 'dailyCapPro', capDefault: 300, withdrawMaxKey: 'withdrawMaxPro', withdrawMaxDefault: 300 },
-    { id: 'premium', name: 'Premium', priceKey: 'planPremiumPrice', bonusKey: 'planPremiumBonusPercent', capKey: 'dailyCapPremium', capDefault: 800, withdrawMaxKey: 'withdrawMaxPremium', withdrawMaxDefault: 800 },
-    { id: 'ultra', name: 'Ultra', priceKey: 'planUltraPrice', bonusKey: 'planUltraBonusPercent', capKey: 'dailyCapUltra', capDefault: 1800, withdrawMaxKey: 'withdrawMaxUltra', withdrawMaxDefault: 1800 },
-    { id: 'proultra', name: 'Pro Ultra', priceKey: 'planProUltraPrice', bonusKey: 'planProUltraBonusPercent', capKey: 'dailyCapProUltra', capDefault: 3600, withdrawMaxKey: 'withdrawMaxProUltra', withdrawMaxDefault: 3600 },
+    { id: 'plus', name: 'Plus', priceKey: 'planPlusPrice', bonusKey: 'planPlusBonusPercent', capKey: 'dailyCapPlus', capDefault: 500, withdrawMaxKey: 'withdrawMaxPlus', withdrawMaxDefault: 500 },
+    { id: 'pro', name: 'Pro', priceKey: 'planProPrice', bonusKey: 'planProBonusPercent', capKey: 'dailyCapPro', capDefault: 900, withdrawMaxKey: 'withdrawMaxPro', withdrawMaxDefault: 900 },
+    { id: 'premium', name: 'Premium', priceKey: 'planPremiumPrice', bonusKey: 'planPremiumBonusPercent', capKey: 'dailyCapPremium', capDefault: 1900, withdrawMaxKey: 'withdrawMaxPremium', withdrawMaxDefault: 1900 },
+    { id: 'ultra', name: 'Ultra', priceKey: 'planUltraPrice', bonusKey: 'planUltraBonusPercent', capKey: 'dailyCapUltra', capDefault: 3800, withdrawMaxKey: 'withdrawMaxUltra', withdrawMaxDefault: 3800 },
+    { id: 'proultra', name: 'Pro Ultra', priceKey: 'planProUltraPrice', bonusKey: 'planProUltraBonusPercent', capKey: 'dailyCapProUltra', capDefault: 9500, withdrawMaxKey: 'withdrawMaxProUltra', withdrawMaxDefault: 9500 },
     { id: 'proultraxd', name: 'Pro Ultra XD', priceKey: 'planProUltraXdPrice', bonusKey: 'planProUltraXdBonusPercent', capKey: 'dailyCapProUltraXd', capDefault: 8500, withdrawMaxKey: 'withdrawMaxProUltraXd', withdrawMaxDefault: 8500 }
   ];
   function planDef(planId) {
@@ -2731,7 +2747,7 @@
     if (user.banned) return fail('Your account has been banned.');
     input = input || {};
     var def = planDef(String(input.plan || '').toLowerCase());
-    if (!def) return fail('Choose a valid plan.');
+    if (!def || def.id === 'proultraxd') return fail('Choose a valid plan.');
     var method = normalizePayMethod(input.method) ||
       (db.settings.planPaymentMethod === 'Nagad' ? 'Nagad' : 'bKash');
     if (input.method && !normalizePayMethod(input.method)) {
@@ -4279,7 +4295,7 @@
   }
 
   function validateDb(db) {
-    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12 || db.version === 13 || db.version === 14 || db.version === 15 || db.version === 16 || db.version === 17 || db.version === 18 || db.version === 19) &&
+    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12 || db.version === 13 || db.version === 14 || db.version === 15 || db.version === 16 || db.version === 17 || db.version === 18 || db.version === 19 || db.version === 20) &&
       Array.isArray(db.users) && Array.isArray(db.ledger) &&
       db.settings && Array.isArray(db.quizQuestions) && Array.isArray(db.adTasks) &&
       Array.isArray(db.ytTasks) && Array.isArray(db.withdraws) && Array.isArray(db.claims));
