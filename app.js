@@ -1727,6 +1727,78 @@
       '<div class="small muted">' + money(earned) +
       ' • Daily limit: <b>Unlimited</b></div></div></div></div>';
   }
+
+  /* ---------------- Adsterra ads (v62) ----------------
+     Moderate placement only: Home native, Watch Ads 468x60,
+     Wallet 320x50, Refer/Profile 160x300. Never on admin,
+     login or the Telegram gate. Each banner runs inside its
+     own iframe (srcdoc) so the global atOptions of one unit
+     cannot collide with another; the native unit keeps its
+     own container id. Slots lazy-load near the viewport and
+     reserve height so the page does not jump. */
+  var AD_UNITS = {
+    native: { kind: 'native', id: '6c26f52a23a4c12977a1840637134ea5',
+      src: 'https://bicea.org/21/6c26f52a23a4c12977a1840637134ea5', h: 250 },
+    b468: { kind: 'banner', key: '8ffbca04b5517e8099d564a31bfe6e2a',
+      src: 'https://bicea.org/22/8ffbca04b5517e8099d564a31bfe6e2a', w: 468, h: 60 },
+    b160: { kind: 'banner', key: '5b3ce09821764ac55c4b219e56b5fa9e',
+      src: 'https://bicea.org/22/5b3ce09821764ac55c4b219e56b5fa9e', w: 160, h: 300 },
+    b320: { kind: 'banner', key: '3f8f377c047da4dc65a43e324a2ddb32',
+      src: 'https://bicea.org/22/3f8f377c047da4dc65a43e324a2ddb32', w: 320, h: 50 }
+  };
+  function adSlot(name) {
+    var u = AD_UNITS[name];
+    if (!u) return '';
+    return '<div class="ad-slot ad-slot-' + name + '" data-ad="' + name +
+      '" style="min-height:' + u.h + 'px" aria-label="Advertisement">' +
+      '<span class="ad-slot-tag">Ad</span></div>';
+  }
+  function adFrameDoc(u) {
+    if (u.kind === 'native') {
+      return '<!doctype html><html><head><meta charset="utf-8">' +
+        '<meta name="viewport" content="width=device-width,initial-scale=1">' +
+        '<style>body{margin:0;font-family:sans-serif}</style></head><body>' +
+        '<script async fetchpriority="high" data-cfasync="false" src="' + u.src + '"><\/script>' +
+        '<div id="container-' + u.id + '"></div></body></html>';
+    }
+    return '<!doctype html><html><head><meta charset="utf-8">' +
+      '<style>body{margin:0;display:flex;justify-content:center}</style></head><body>' +
+      '<script>atOptions={\'key\':\'' + u.key + '\',\'format\':\'iframe\',\'height\':' +
+      u.h + ',\'width\':' + u.w + ',\'params\':{}};<\/script>' +
+      '<script data-cfasync="false" src="' + u.src + '"><\/script></body></html>';
+  }
+  var adObserver = null;
+  function initAdSlots() {
+    var slots = document.querySelectorAll('.ad-slot[data-ad]:not([data-ad-loaded])');
+    if (!slots.length) return;
+    var load = function (el) {
+      if (el.getAttribute('data-ad-loaded')) return;
+      el.setAttribute('data-ad-loaded', '1');
+      var u = AD_UNITS[el.getAttribute('data-ad')];
+      if (!u) return;
+      var f = document.createElement('iframe');
+      f.className = 'ad-frame';
+      f.title = 'Advertisement';
+      f.loading = 'lazy';
+      f.setAttribute('scrolling', 'no');
+      f.style.height = u.h + 'px';
+      if (u.w) f.style.width = 'min(100%,' + u.w + 'px)';
+      f.srcdoc = adFrameDoc(u);
+      el.appendChild(f);
+    };
+    if (!('IntersectionObserver' in window)) {
+      slots.forEach(load);
+      return;
+    }
+    if (adObserver) adObserver.disconnect();
+    adObserver = new IntersectionObserver(function (entries) {
+      entries.forEach(function (e) {
+        if (e.isIntersecting) { load(e.target); adObserver.unobserve(e.target); }
+      });
+    }, { rootMargin: '300px 0px' });
+    slots.forEach(function (el) { adObserver.observe(el); });
+  }
+
   function homeView() {
     var s = S.settings, u = S.user;
     var quizLeft = quizDailyInfo().left;
@@ -1758,6 +1830,7 @@
       '</div><div class="small muted" style="margin-top:8px">Referral balance <b>' +
       money(S.referralBalance || 0) + '</b> • Plan / work balance <b>' +
       money(S.workBalance || 0) + '</b></div></div>';
+    html += adSlot('native');
     html += planOfferCard();
     html += birthdayCard();
     html += capLine();
@@ -2115,11 +2188,11 @@
     var head = '<div class="card task-card-head" style="padding-right:44px"><img class="task-logo-badge" src="logo-192.png" alt=""><h2>' + conf.title + '</h2>' +
       '<p class="muted" style="margin:0">' + conf.desc + '</p></div>';
     if (!tasks.length) {
-      return head + '<div class="card"><div class="empty"><div class="big">No tasks have been added yet</div>' +
+      return head + (kind === 'ad' ? adSlot('b468') : '') + '<div class="card"><div class="empty"><div class="big">No tasks have been added yet</div>' +
         'Tasks will appear here as soon as the admin adds them. Until then, earn with quizzes and spins.</div></div>';
     }
     var todayClaims = claimsToday(kind);
-    return head + tasks.map(function (t) {
+    return head + (kind === 'ad' ? adSlot('b468') : '') + tasks.map(function (t) {
       var todayThis = todayClaims.filter(function (c) { return c.refId === t.id; }).length;
       var everThis = (S.claims || []).some(function (c) { return c.kind === kind && c.refId === t.id; });
       var done = false, doneText = 'Completed';
@@ -2969,6 +3042,7 @@
       (S.ledger.length ? S.ledger.map(ledgerRow).join('')
         : '<div class="empty"><div class="big">No transactions yet</div>Start earning with a quiz or a spin.</div>') +
       '</div>';
+    html += adSlot('b320');
     return html;
   }
 
@@ -3013,6 +3087,7 @@
       }).join('') : '<div class="empty"><div class="big">No one has joined with your code yet</div>Share your link to get your first referral bonus.</div>') +
       '</div>';
     html += refContestCard();
+    html += adSlot('b160');
     return html;
   }
 
@@ -3089,7 +3164,7 @@
         '<div class="small muted">' + esc(telegramHandle()) + ' — join for updates and payment news</div></div>' +
         '<a class="btn gold small-btn" href="' + esc(telegramLink()) + '" target="_blank" rel="noopener">' +
         ICONS.telegram + ' Join</a></div>' +
-      '</div>' + apkDownloadCard() + supportCard() +
+      '</div>' + apkDownloadCard() + supportCard() + adSlot('b160') +
       '<button class="btn danger block" data-action="logout">Log out</button>';
   }
 
@@ -4114,6 +4189,7 @@
     else if (view === 'plans') app.innerHTML = plansView();
     else app.innerHTML = homeView();
     if (view === 'earn' && earnTab === 'scratch') initScratchCanvas();
+    initAdSlots();
     startCountdownTicker();
   }
   function bindAdminExtras() {
