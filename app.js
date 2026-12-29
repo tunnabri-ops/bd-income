@@ -1797,7 +1797,6 @@
   function homeView() {
     var s = S.settings, u = S.user;
     var quizLeft = quizDailyInfo().left;
-    var adLeft = Math.max(0, effectiveLimit(s.adDailyLimit, 'ad') - claimsToday('ad').length);
     var spinLeft = Math.max(0, effectiveLimit(s.spinDailyLimit, 'spin') - claimsToday('spin').length);
     var scratchLeft = Math.max(0, effectiveLimit(s.scratchDailyLimit || 2, 'scratch') - claimsToday('scratch').length);
     var mysteryLeft = Math.max(0, effectiveLimit(s.mysteryDailyLimit == null ? 1 : s.mysteryDailyLimit, 'mystery') - claimsToday('mystery').length);
@@ -1839,7 +1838,7 @@
         quizLeft + ' of ' + quizDailyInfo().limit + ' left today • ' + quizTierInfo().correctTotal +
           (quizTierInfo().nextAt ? ' / ' + quizTierInfo().nextAt + ' to ' + quizTierInfo().nextLabel
             : ' correct in total')) +
-      earnTile('ad', ICONS.ad, true, 'Watch ads', 'Watch 30 seconds, earn ' + money(s.adRewardMin == null ? 1 : s.adRewardMin) + '–' + money(s.adRewardMax == null ? 2 : s.adRewardMax), adLeft + ' left today') +
+      earnTile('ad', ICONS.ad, true, 'Watch ads', 'Watch 30 seconds, earn ' + money(s.adRewardMin == null ? 1 : s.adRewardMin) + '–' + money(s.adRewardMax == null ? 2 : s.adRewardMax), 'Unlimited') +
       earnTile('youtube', ICONS.youtube, false, 'YouTube tasks', 'Channel subscribe tasks', S.ytTasks.length ? plural(S.ytTasks.length, 'task') + ' available' : 'Coming soon') +
       earnTile('spin', ICONS.spin, true, 'Spin', 'Win ' + money(1) + '–' + money(10) + ' every spin', plural(spinLeft, 'spin') + ' left today') +
       earnTile('scratch', ICONS.gift, false, 'Scratch card', 'Scratch to win up to ' + money(5), plural(scratchLeft, 'card') + ' left today') +
@@ -2166,7 +2165,7 @@
 
   function watchAdsView() {
     var s = S.settings;
-    var limit = effectiveLimit(s.adDailyLimit == null ? 10 : s.adDailyLimit, 'ad');
+    var limit = Math.max(0, Math.floor(s.adDailyLimit == null ? 60 : s.adDailyLimit) || 0);
     var left = Math.max(0, limit - claimsToday('ad').length);
     var rMin = s.adRewardMin == null ? 1 : s.adRewardMin;
     var rMax = s.adRewardMax == null ? 2 : s.adRewardMax;
@@ -2175,7 +2174,7 @@
       '<h2>Earn by watching ads</h2>' +
       '<p class="muted" style="margin:0">Tap Watch ad, watch for 30 seconds, ' +
       'then claim ' + money(rMin) + '–' + money(rMax) + '. ' +
-      '<b>' + plural(left, 'ad') + ' left</b> today.</p></div>';
+      '<b>Unlimited</b> ads.</p></div>';
     if (adRun) {
       var remain = Math.ceil(adRun.seconds - (Date.now() - adRun.startedAt) / 1000);
       html += adSlot('b468') + adSlot('native') +
@@ -2185,7 +2184,7 @@
         '</button></div>';
     } else if (left <= 0) {
       html += '<div class="card"><div class="empty">' +
-        '<div class="big">No ads left today</div>' +
+        '<div class="big">Please try again tomorrow</div>' +
         'Please come back tomorrow.</div></div>';
     } else {
       html += '<div class="card center">' +
@@ -2197,7 +2196,7 @@
   function taskListView(kind) {
     var conf = {
       ad: { tasks: S.adTasks, title: 'Earn by watching ads', btn: 'Watch ad',
-        desc: 'Open the ad, watch for the full time, then tap the claim button. Each ad once a day, up to ' + effectiveLimit(S.settings.adDailyLimit, 'ad') + ' per day.' },
+        desc: 'Open the ad, watch for the full time, then tap the claim button. Unlimited ads.' },
       youtube: { tasks: S.ytTasks, title: 'YouTube channel tasks', btn: 'Open channel',
         desc: 'Open the channel and subscribe, then claim when the wait is over. Each channel reward can be claimed only once.' },
       social: { tasks: S.socialTasks, title: 'Social tasks', btn: 'Open task',
@@ -4022,7 +4021,7 @@
         ' step="' + (step || 'any') + '" required></label>';
     }
     return '<div class="card admin-settings"><h3>App settings</h3>' +
-      '<p class="muted small">Daily task limits below are the Free-plan (base) values — plan users get more (Plus x1.5, Pro and above x3, rounded up). Quiz has per-plan values below; the daily earning cap fields below are admin-only (users see Unlimited) and include plan/campaign bonus; withdraw maximum per plan is separate.</p>' +
+      '<p class="muted small">Daily task limits below are the Free-plan (base) values — plan users get more (Plus x1.5, Pro and above x3, rounded up). Quiz has per-plan values below; Watch Ads cap is exact for everyone; the daily earning cap fields below are admin-only (users see Unlimited) and include plan/campaign bonus; withdraw maximum per plan is separate.</p>' +
       '<form data-form="settings">' +
       '<details class="admin-settings-section" open>' +
       '<summary>Rewards, limits, contests and plan prices</summary>' +

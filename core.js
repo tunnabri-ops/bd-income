@@ -474,7 +474,7 @@
       quizDailyFree: 10, quizDailyPlus: 15, quizDailyPro: 20,
       quizDailyPremium: 25, quizDailyUltra: 30,
       quizDailyProUltra: 35, quizDailyProUltraXd: 40,
-      adDailyLimit: 10, adRewardMin: 1, adRewardMax: 2,
+      adDailyLimit: 60, adRewardMin: 1, adRewardMax: 2,
       spinDailyLimit: 3,
       checkinReward: 1, checkinStreakBonus: 5,
       missionBonus: 5, missionQuizTarget: 5, missionSpinTarget: 1,
@@ -542,7 +542,7 @@
 
   function createDb() {
     return {
-      version: 23, settings: defaultSettings(), users: [], ledger: [],
+      version: 24, settings: defaultSettings(), users: [], ledger: [],
       referrals: [], claims: [], withdraws: [],
       quizQuestions: SEED_QUIZ.map(function (q, i) {
         return { id: 'quiz_' + (i + 1), question: q.question, options: q.options.slice(),
@@ -826,7 +826,10 @@
     if (!Array.isArray(db.adRewardSessions)) db.adRewardSessions = [];
     if (db.settings.adRewardMin == null) db.settings.adRewardMin = 1;
     if (db.settings.adRewardMax == null) db.settings.adRewardMax = 2;
-    db.version = 23;
+    // v66: Watch Ads shows Unlimited; hidden cap is 60/day
+    // for everyone (no plan multiplier on ads).
+    if (oldVersion < 24) db.settings.adDailyLimit = 60;
+    db.version = 24;
     return db;
   }
 
@@ -1072,7 +1075,7 @@
     var s = db.settings;
     return {
       quiz: quizDailyLimitForUser(db, userId, now),
-      ad: effectiveDailyLimit(db, user, s.adDailyLimit, now),
+      ad: Math.max(0, Math.floor(s.adDailyLimit == null ? 60 : s.adDailyLimit) || 0),
       spin: effectiveDailyLimit(db, user, s.spinDailyLimit, now),
       scratch: effectiveDailyLimit(db, user, s.scratchDailyLimit, now),
       mystery: effectiveDailyLimit(db, user, s.mysteryDailyLimit, now),
@@ -1832,7 +1835,7 @@
     var todayThis = today.filter(function (c) { return c.refId === taskId; });
     if (kind === 'ad') {
       if (todayThis.length) return fail('You have already claimed the reward for this ad today.');
-      if (today.length >= effectiveDailyLimit(db, g.user, db.settings.adDailyLimit, now)) return fail('You have reached today\'s ad watching limit.');
+      if (today.length >= adDailyLimitFor(db, g.user, now)) return fail('You have reached today\'s ad watching limit.');
     } else if (kind === 'youtube') {
       if (db.claims.some(function (c) { return c.userId === userId && c.kind === 'youtube' && c.refId === taskId; })) {
         return fail('You have already claimed the reward for this channel.');
@@ -1865,7 +1868,7 @@
     var todayThis = today.filter(function (c) { return c.refId === taskId; });
     if (kind === 'ad') {
       if (todayThis.length) return fail('You have already claimed the reward for this ad today.');
-      if (today.length >= effectiveDailyLimit(db, g.user, db.settings.adDailyLimit, now)) return fail('You have reached today\'s ad watching limit.');
+      if (today.length >= adDailyLimitFor(db, g.user, now)) return fail('You have reached today\'s ad watching limit.');
     } else if (kind === 'youtube') {
       if (db.claims.some(function (c) { return c.userId === userId && c.kind === 'youtube' && c.refId === taskId; })) {
         return fail('You have already claimed the reward for this channel.');
@@ -1906,15 +1909,16 @@
     return { min: lo, max: hi };
   }
   function adDailyLimitFor(db, user, now) {
-    var base = db.settings.adDailyLimit == null ? 10 : db.settings.adDailyLimit;
-    return effectiveDailyLimit(db, user, base, now);
+    // v66: exact hidden cap for everyone, plan does not raise it.
+    var base = db.settings.adDailyLimit == null ? 60 : db.settings.adDailyLimit;
+    return Math.max(0, Math.floor(base) || 0);
   }
   function startAdReward(db, userId, now) {
     var g = guardEarn(db, userId, now); if (g.error) return fail(g.error);
     var today = claimsToday(db, userId, 'ad', now);
     var limit = adDailyLimitFor(db, g.user, now);
     if (today.length >= limit) {
-      return fail('You have reached today\'s ad watching limit. Please try again tomorrow.');
+      return fail('Please try again tomorrow.');
     }
     if (!Array.isArray(db.adRewardSessions)) db.adRewardSessions = [];
     // v64: starting again does NOT invalidate a live session.
@@ -1961,7 +1965,7 @@
     var today = claimsToday(db, userId, 'ad', now);
     var limit = adDailyLimitFor(db, g.user, now);
     if (today.length >= limit) {
-      return fail('You have reached today\'s ad watching limit. Please try again tomorrow.');
+      return fail('Please try again tomorrow.');
     }
     var range = adRewardRange(db);
     var r = (typeof randValue === 'number' && randValue >= 0 && randValue <= 1)
@@ -4378,7 +4382,7 @@
   }
 
   function validateDb(db) {
-    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12 || db.version === 13 || db.version === 14 || db.version === 15 || db.version === 16 || db.version === 17 || db.version === 18 || db.version === 19 || db.version === 20 || db.version === 21 || db.version === 22 || db.version === 23) &&
+    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12 || db.version === 13 || db.version === 14 || db.version === 15 || db.version === 16 || db.version === 17 || db.version === 18 || db.version === 19 || db.version === 20 || db.version === 21 || db.version === 22 || db.version === 23 || db.version === 24) &&
       Array.isArray(db.users) && Array.isArray(db.ledger) &&
       db.settings && Array.isArray(db.quizQuestions) && Array.isArray(db.adTasks) &&
       Array.isArray(db.ytTasks) && Array.isArray(db.withdraws) && Array.isArray(db.claims));
