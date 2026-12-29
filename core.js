@@ -1917,10 +1917,15 @@
       return fail('You have reached today\'s ad watching limit. Please try again tomorrow.');
     }
     if (!Array.isArray(db.adRewardSessions)) db.adRewardSessions = [];
-    // One live session per user: starting again replaces the old
-    // one, so parallel sessions cannot farm extra rewards.
+    // v64: starting again does NOT invalidate a live session.
+    // A retry / second tab used to kill the first session, so
+    // Claim said "session not found" (live bug 2026-12-29).
+    // Daily limit + claim cooldown still cap total rewards;
+    // only expired sessions are closed.
     db.adRewardSessions.forEach(function (x) {
-      if (x.userId === userId && !x.claimed) x.claimed = true;
+      if (x.userId === userId && !x.claimed &&
+          (new Date(now || Date.now()).getTime() -
+           new Date(x.startedAt).getTime()) > 600000) x.claimed = true;
     });
     var session = { id: uid('ad'), userId: userId,
       startedAt: new Date(now || Date.now()).toISOString(), claimed: false };
@@ -1932,12 +1937,21 @@
   }
   function claimAdReward(db, userId, sessionId, randValue, now) {
     var g = guardEarn(db, userId, now); if (g.error) return fail(g.error);
-    var cdErr = cooldownError(db, userId, now); if (cdErr) return fail(cdErr);
     if (!Array.isArray(db.adRewardSessions)) db.adRewardSessions = [];
     var session = db.adRewardSessions.find(function (x) {
-      return x.id === sessionId && x.userId === userId && !x.claimed;
+      return x.id === sessionId && x.userId === userId;
     });
     if (!session) return fail('Ad session not found. Please start again.');
+    // v64 idempotent claim: already paid -> return the same
+    // reward, never pay twice and never "not found".
+    var paid = db.claims.find(function (c) {
+      return c.userId === userId && c.kind === 'ad' && c.refId === session.id;
+    });
+    if (paid) return ok({ reward: paid.amount, balance: g.user.balance,
+      alreadyClaimed: true,
+      leftToday: Math.max(0, adDailyLimitFor(db, g.user, now) -
+        claimsToday(db, userId, 'ad', now).length) });
+    var cdErr = cooldownError(db, userId, now); if (cdErr) return fail(cdErr);
     var elapsed = (new Date(now || Date.now()).getTime() -
       new Date(session.startedAt).getTime()) / 1000;
     if (isNaN(elapsed) || elapsed < AD_WATCH_SECONDS) {

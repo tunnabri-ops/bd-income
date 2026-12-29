@@ -4483,6 +4483,9 @@
     if (adRun || !guard('ad-reward-start')) return;
     var begin = function (res) {
       unguard('ad-reward-start');
+      if (!res || !res.sessionId) {
+        toast('Ad could not start. Please try again.'); return;
+      }
       adRun = { sessionId: res.sessionId, startedAt: Date.now(),
         seconds: res.seconds || 30 };
       taskRuns['ad-reward'] = { startedAt: adRun.startedAt,
@@ -4511,6 +4514,12 @@
     };
     var failClaim = function (e) {
       unguard('ad-reward-claim'); toast(e.message);
+      // v64: a dead session must not trap the user on a Claim
+      // button that can never succeed - reset to Watch ad.
+      if (/session not found|session expired/i.test(e.message || '')) {
+        adRun = null; delete taskRuns['ad-reward'];
+        refreshAndRender(); return;
+      }
       var cb = document.getElementById('claim-ad-reward');
       if (cb) { cb.disabled = false; cb.classList.remove('is-busy'); cb.textContent = 'Claim reward'; }
     };
