@@ -1274,7 +1274,7 @@ body.scrolled .brand .brand-sub{display:none}
   .plan-offer-btn{width:100%; justify-content:center; min-height:50px; font-size:16px}
 }
 
-/* Adsterra slots (v62) — reserved height, centred, quiet tag */
+/* Adsterra slots (v63, Watch Ads only) — reserved height, centred, quiet tag */
 .ad-slot{position:relative;display:flex;justify-content:center;align-items:flex-start;overflow:hidden;margin:0 0 14px;border-radius:14px}
 .ad-slot-tag{position:absolute;top:4px;right:8px;font-size:10px;letter-spacing:.06em;text-transform:uppercase;opacity:.45;pointer-events:none;z-index:1}
 .ad-frame{border:0;width:100%;display:block;background:transparent}

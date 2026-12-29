@@ -474,7 +474,8 @@
       quizDailyFree: 10, quizDailyPlus: 15, quizDailyPro: 20,
       quizDailyPremium: 25, quizDailyUltra: 30,
       quizDailyProUltra: 35, quizDailyProUltraXd: 40,
-      adDailyLimit: 10, spinDailyLimit: 3,
+      adDailyLimit: 10, adRewardMin: 1, adRewardMax: 2,
+      spinDailyLimit: 3,
       checkinReward: 1, checkinStreakBonus: 5,
       missionBonus: 5, missionQuizTarget: 5, missionSpinTarget: 1,
       scratchDailyLimit: 2, levelBonus: 10,
@@ -541,14 +542,15 @@
 
   function createDb() {
     return {
-      version: 22, settings: defaultSettings(), users: [], ledger: [],
+      version: 23, settings: defaultSettings(), users: [], ledger: [],
       referrals: [], claims: [], withdraws: [],
       quizQuestions: SEED_QUIZ.map(function (q, i) {
         return { id: 'quiz_' + (i + 1), question: q.question, options: q.options.slice(),
           answer: q.answer, difficulty: q.difficulty, active: true };
       }),
       adTasks: [], ytTasks: [], socialTasks: [], videoTasks: [], visitTasks: [],
-      searchTasks: [], taskChallenges: [], polls: [], pollVotes: [],
+      searchTasks: [], taskChallenges: [], adRewardSessions: [],
+      polls: [], pollVotes: [],
       puzzleOverride: null, puzzleOverrides: {},
       articles: [], articleSessions: [], giftItems: [], giftOrders: [],
       refContestAwards: [],
@@ -820,7 +822,11 @@
       db.settings.dailyCapProUltra = 500;
       db.settings.dailyCapProUltraXd = 500;
     }
-    db.version = 22;
+    // v63: Watch Ads reward sessions + reward range defaults.
+    if (!Array.isArray(db.adRewardSessions)) db.adRewardSessions = [];
+    if (db.settings.adRewardMin == null) db.settings.adRewardMin = 1;
+    if (db.settings.adRewardMax == null) db.settings.adRewardMax = 2;
+    db.version = 23;
     return db;
   }
 
@@ -1890,6 +1896,74 @@
     return ok({ reward: reward, balance: g.user.balance });
   }
 
+
+  var AD_WATCH_SECONDS = 30;
+  function adRewardRange(db) {
+    var lo = round2(db.settings.adRewardMin == null ? 1 : db.settings.adRewardMin);
+    var hi = round2(db.settings.adRewardMax == null ? 2 : db.settings.adRewardMax);
+    if (!(lo > 0)) lo = 1;
+    if (!(hi >= lo)) hi = lo;
+    return { min: lo, max: hi };
+  }
+  function adDailyLimitFor(db, user, now) {
+    var base = db.settings.adDailyLimit == null ? 10 : db.settings.adDailyLimit;
+    return effectiveDailyLimit(db, user, base, now);
+  }
+  function startAdReward(db, userId, now) {
+    var g = guardEarn(db, userId, now); if (g.error) return fail(g.error);
+    var today = claimsToday(db, userId, 'ad', now);
+    var limit = adDailyLimitFor(db, g.user, now);
+    if (today.length >= limit) {
+      return fail('You have reached today\'s ad watching limit. Please try again tomorrow.');
+    }
+    if (!Array.isArray(db.adRewardSessions)) db.adRewardSessions = [];
+    // One live session per user: starting again replaces the old
+    // one, so parallel sessions cannot farm extra rewards.
+    db.adRewardSessions.forEach(function (x) {
+      if (x.userId === userId && !x.claimed) x.claimed = true;
+    });
+    var session = { id: uid('ad'), userId: userId,
+      startedAt: new Date(now || Date.now()).toISOString(), claimed: false };
+    db.adRewardSessions.push(session);
+    var range = adRewardRange(db);
+    return ok({ sessionId: session.id, seconds: AD_WATCH_SECONDS,
+      rewardMin: range.min, rewardMax: range.max,
+      leftToday: Math.max(0, limit - today.length) });
+  }
+  function claimAdReward(db, userId, sessionId, randValue, now) {
+    var g = guardEarn(db, userId, now); if (g.error) return fail(g.error);
+    var cdErr = cooldownError(db, userId, now); if (cdErr) return fail(cdErr);
+    if (!Array.isArray(db.adRewardSessions)) db.adRewardSessions = [];
+    var session = db.adRewardSessions.find(function (x) {
+      return x.id === sessionId && x.userId === userId && !x.claimed;
+    });
+    if (!session) return fail('Ad session not found. Please start again.');
+    var elapsed = (new Date(now || Date.now()).getTime() -
+      new Date(session.startedAt).getTime()) / 1000;
+    if (isNaN(elapsed) || elapsed < AD_WATCH_SECONDS) {
+      return fail('Watch the ad for the full time first, then claim.');
+    }
+    if (elapsed > 600) return fail('Ad session expired. Please start again.');
+    var today = claimsToday(db, userId, 'ad', now);
+    var limit = adDailyLimitFor(db, g.user, now);
+    if (today.length >= limit) {
+      return fail('You have reached today\'s ad watching limit. Please try again tomorrow.');
+    }
+    var range = adRewardRange(db);
+    var r = (typeof randValue === 'number' && randValue >= 0 && randValue <= 1)
+      ? randValue : Math.random();
+    var reward = round2(range.min + r * (range.max - range.min));
+    if (reward < range.min) reward = range.min;
+    if (reward > range.max) reward = range.max;
+    var capErr = capError(db, userId, reward, now); if (capErr) return fail(capErr);
+    session.claimed = true;
+    addClaim(db, userId, 'ad', session.id, reward, now);
+    addLedger(db, g.user, 'ad', reward, 'Watch ad reward', now);
+    maybePayReferral(db, g.user, now);
+    return ok({ reward: reward, balance: g.user.balance,
+      leftToday: Math.max(0, limit - today.length - 1) });
+  }
+
   function spin(db, userId, randValue, now) {
     var g = guardEarn(db, userId, now); if (g.error) return fail(g.error);
     var cdErr = cooldownError(db, userId, now); if (cdErr) return fail(cdErr);
@@ -2940,7 +3014,7 @@
     'telegramBonusMin', 'telegramBonusMax', 'quizReward', 'quizRewardMedium',
     'quizRewardHard', 'quizDailyFree', 'quizDailyPlus', 'quizDailyPro',
     'quizDailyPremium', 'quizDailyUltra', 'quizDailyProUltra',
-    'quizDailyProUltraXd', 'adDailyLimit',
+    'quizDailyProUltraXd', 'adDailyLimit', 'adRewardMin', 'adRewardMax',
     'spinDailyLimit', 'minWithdraw', 'checkinReward', 'checkinStreakBonus',
     'missionBonus', 'missionQuizTarget', 'missionSpinTarget', 'scratchDailyLimit', 'levelBonus',
     'referralCommissionPercent', 'referralCommission2Percent',
@@ -3083,6 +3157,15 @@
       : round2(db.settings.telegramBonusMax == null ? 10 : db.settings.telegramBonusMax);
     if (mergedTgMax < mergedTgMin) {
       return fail('Telegram bonus maximum cannot be less than the minimum.');
+    }
+    var mergedAdMin = clean.adRewardMin !== undefined
+      ? clean.adRewardMin
+      : round2(db.settings.adRewardMin == null ? 1 : db.settings.adRewardMin);
+    var mergedAdMax = clean.adRewardMax !== undefined
+      ? clean.adRewardMax
+      : round2(db.settings.adRewardMax == null ? 2 : db.settings.adRewardMax);
+    if (!(mergedAdMin > 0) || mergedAdMax < mergedAdMin) {
+      return fail('Watch ad reward maximum cannot be less than the minimum.');
     }
     if (mergedFirstMax > 0 && mergedFirstMax < mergedFirstMin) {
       return fail('First withdraw maximum cannot be less than the first withdraw minimum (set 0 for no maximum).');
@@ -4281,7 +4364,7 @@
   }
 
   function validateDb(db) {
-    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12 || db.version === 13 || db.version === 14 || db.version === 15 || db.version === 16 || db.version === 17 || db.version === 18 || db.version === 19 || db.version === 20 || db.version === 21 || db.version === 22) &&
+    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12 || db.version === 13 || db.version === 14 || db.version === 15 || db.version === 16 || db.version === 17 || db.version === 18 || db.version === 19 || db.version === 20 || db.version === 21 || db.version === 22 || db.version === 23) &&
       Array.isArray(db.users) && Array.isArray(db.ledger) &&
       db.settings && Array.isArray(db.quizQuestions) && Array.isArray(db.adTasks) &&
       Array.isArray(db.ytTasks) && Array.isArray(db.withdraws) && Array.isArray(db.claims));
@@ -4316,7 +4399,9 @@
     quizState: quizState, quizTierFor: quizTierFor,
     quizCorrectTotal: quizCorrectTotal, quizRewardFor: quizRewardFor,
     quizDailyLimitForUser: quizDailyLimitForUser,
-    answerQuiz: answerQuiz, claimTimedTask: claimTimedTask, canStartTimedTask: canStartTimedTask, spin: spin,
+    answerQuiz: answerQuiz, claimTimedTask: claimTimedTask, canStartTimedTask: canStartTimedTask,
+    AD_WATCH_SECONDS: AD_WATCH_SECONDS, startAdReward: startAdReward,
+    claimAdReward: claimAdReward, spin: spin,
     checkin: checkin, checkinState: checkinState,
     missionState: missionState, claimMission: claimMission,
     scratch: scratch, redeemPromo: redeemPromo,

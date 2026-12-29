@@ -262,7 +262,7 @@
   var authError = '', authNotice = '';
   var quizSession = null;     // {queue:[ids], index, answered, correctCount, earned, deadline, picked}
   var quizTimer = null, quizAdvanceTimer = null;
-  var taskRuns = {};          // taskId -> {startedAt, sessionId, kind}
+  var taskRuns = {}; adRun = null;          // taskId -> {startedAt, sessionId, kind}
   var countdownTimer = null;
   var spinRotation = 0, spinBusy = false, spinResult = '';
   var scratchBusy = false, scratchResult = null; // {prize}
@@ -281,6 +281,7 @@
   var editingArticleId = null, editingGiftId = null;
   var articleSession = null; // {sessionId, article, startedAt, result}
   var shareRun = null; // {startedAt, sessionId}
+  var adRun = null; // v63 {sessionId, startedAt, seconds}
   var autoGrantAttempts = {}; // one birthday auto-claim try per user/day
   var challengeSessions = {}; // kind -> {challengeId, payload..., result}
   var puzzleResult = null;
@@ -1728,23 +1729,17 @@
       ' • Daily limit: <b>Unlimited</b></div></div></div></div>';
   }
 
-  /* ---------------- Adsterra ads (v62) ----------------
-     Moderate placement only: Home native, Watch Ads 468x60,
-     Wallet 320x50, Refer/Profile 160x300. Never on admin,
-     login or the Telegram gate. Each banner runs inside its
-     own iframe (srcdoc) so the global atOptions of one unit
-     cannot collide with another; the native unit keeps its
-     own container id. Slots lazy-load near the viewport and
-     reserve height so the page does not jump. */
+  /* ---------------- Adsterra ads (v63) ----------------
+     Ads show ONLY inside Earn -> Watch Ads, and only after
+     the user taps Watch ad. No ads on Home, Wallet, Refer,
+     Profile, admin, login or the Telegram gate. Each unit
+     runs in its own iframe (srcdoc) so atOptions cannot
+     collide; slots lazy-load and reserve height. */
   var AD_UNITS = {
     native: { kind: 'native', id: '6c26f52a23a4c12977a1840637134ea5',
       src: 'https://bicea.org/21/6c26f52a23a4c12977a1840637134ea5', h: 250 },
     b468: { kind: 'banner', key: '8ffbca04b5517e8099d564a31bfe6e2a',
-      src: 'https://bicea.org/22/8ffbca04b5517e8099d564a31bfe6e2a', w: 468, h: 60 },
-    b160: { kind: 'banner', key: '5b3ce09821764ac55c4b219e56b5fa9e',
-      src: 'https://bicea.org/22/5b3ce09821764ac55c4b219e56b5fa9e', w: 160, h: 300 },
-    b320: { kind: 'banner', key: '3f8f377c047da4dc65a43e324a2ddb32',
-      src: 'https://bicea.org/22/3f8f377c047da4dc65a43e324a2ddb32', w: 320, h: 50 }
+      src: 'https://bicea.org/22/8ffbca04b5517e8099d564a31bfe6e2a', w: 468, h: 60 }
   };
   function adSlot(name) {
     var u = AD_UNITS[name];
@@ -1830,7 +1825,6 @@
       '</div><div class="small muted" style="margin-top:8px">Referral balance <b>' +
       money(S.referralBalance || 0) + '</b> • Plan / work balance <b>' +
       money(S.workBalance || 0) + '</b></div></div>';
-    html += adSlot('native');
     html += planOfferCard();
     html += birthdayCard();
     html += capLine();
@@ -1845,7 +1839,7 @@
         quizLeft + ' of ' + quizDailyInfo().limit + ' left today • ' + quizTierInfo().correctTotal +
           (quizTierInfo().nextAt ? ' / ' + quizTierInfo().nextAt + ' to ' + quizTierInfo().nextLabel
             : ' correct in total')) +
-      earnTile('ad', ICONS.ad, true, 'Watch ads', 'Earn by watching ads', S.adTasks.length ? adLeft + ' left today' : 'Coming soon') +
+      earnTile('ad', ICONS.ad, true, 'Watch ads', 'Watch 30 seconds, earn ' + money(s.adRewardMin == null ? 1 : s.adRewardMin) + '–' + money(s.adRewardMax == null ? 2 : s.adRewardMax), adLeft + ' left today') +
       earnTile('youtube', ICONS.youtube, false, 'YouTube tasks', 'Channel subscribe tasks', S.ytTasks.length ? plural(S.ytTasks.length, 'task') + ' available' : 'Coming soon') +
       earnTile('spin', ICONS.spin, true, 'Spin', 'Win ' + money(1) + '–' + money(10) + ' every spin', plural(spinLeft, 'spin') + ' left today') +
       earnTile('scratch', ICONS.gift, false, 'Scratch card', 'Scratch to win up to ' + money(5), plural(scratchLeft, 'card') + ' left today') +
@@ -1931,7 +1925,7 @@
     if (earnTab === 'gift') earnTab = 'quiz';
     var body = '';
     if (earnTab === 'quiz') body = quizView();
-    else if (earnTab === 'ad') body = taskListView('ad');
+    else if (earnTab === 'ad') body = watchAdsView();
     else if (earnTab === 'youtube') body = taskListView('youtube');
     else if (earnTab === 'spin') body = spinView();
     else if (earnTab === 'scratch') body = scratchView();
@@ -2169,6 +2163,37 @@
     return html + '</div>';
   }
 
+
+  function watchAdsView() {
+    var s = S.settings;
+    var limit = effectiveLimit(s.adDailyLimit == null ? 10 : s.adDailyLimit, 'ad');
+    var left = Math.max(0, limit - claimsToday('ad').length);
+    var rMin = s.adRewardMin == null ? 1 : s.adRewardMin;
+    var rMax = s.adRewardMax == null ? 2 : s.adRewardMax;
+    var html = '<div class="card task-card-head" style="padding-right:44px">' +
+      '<img class="task-logo-badge" src="logo-192.png" alt="">' +
+      '<h2>Earn by watching ads</h2>' +
+      '<p class="muted" style="margin:0">Tap Watch ad, watch for 30 seconds, ' +
+      'then claim ' + money(rMin) + '–' + money(rMax) + '. ' +
+      '<b>' + plural(left, 'ad') + ' left</b> today.</p></div>';
+    if (adRun) {
+      var remain = Math.ceil(adRun.seconds - (Date.now() - adRun.startedAt) / 1000);
+      html += adSlot('b468') + adSlot('native') +
+        '<div class="card center">' +
+        '<button class="btn block" data-action="ad-reward-claim" id="claim-ad-reward"' +
+        (remain > 0 ? ' disabled>Please wait… ' + plural(remain, 'second') : '>Claim reward') +
+        '</button></div>';
+    } else if (left <= 0) {
+      html += '<div class="card"><div class="empty">' +
+        '<div class="big">No ads left today</div>' +
+        'Please come back tomorrow.</div></div>';
+    } else {
+      html += '<div class="card center">' +
+        '<button class="btn block" data-action="ad-reward-start">Watch ad</button></div>';
+    }
+    return html;
+  }
+
   function taskListView(kind) {
     var conf = {
       ad: { tasks: S.adTasks, title: 'Earn by watching ads', btn: 'Watch ad',
@@ -2188,11 +2213,11 @@
     var head = '<div class="card task-card-head" style="padding-right:44px"><img class="task-logo-badge" src="logo-192.png" alt=""><h2>' + conf.title + '</h2>' +
       '<p class="muted" style="margin:0">' + conf.desc + '</p></div>';
     if (!tasks.length) {
-      return head + (kind === 'ad' ? adSlot('b468') : '') + '<div class="card"><div class="empty"><div class="big">No tasks have been added yet</div>' +
+      return head + '<div class="card"><div class="empty"><div class="big">No tasks have been added yet</div>' +
         'Tasks will appear here as soon as the admin adds them. Until then, earn with quizzes and spins.</div></div>';
     }
     var todayClaims = claimsToday(kind);
-    return head + (kind === 'ad' ? adSlot('b468') : '') + tasks.map(function (t) {
+    return head + tasks.map(function (t) {
       var todayThis = todayClaims.filter(function (c) { return c.refId === t.id; }).length;
       var everThis = (S.claims || []).some(function (c) { return c.kind === kind && c.refId === t.id; });
       var done = false, doneText = 'Completed';
@@ -3042,7 +3067,6 @@
       (S.ledger.length ? S.ledger.map(ledgerRow).join('')
         : '<div class="empty"><div class="big">No transactions yet</div>Start earning with a quiz or a spin.</div>') +
       '</div>';
-    html += adSlot('b320');
     return html;
   }
 
@@ -3087,7 +3111,6 @@
       }).join('') : '<div class="empty"><div class="big">No one has joined with your code yet</div>Share your link to get your first referral bonus.</div>') +
       '</div>';
     html += refContestCard();
-    html += adSlot('b160');
     return html;
   }
 
@@ -3164,7 +3187,7 @@
         '<div class="small muted">' + esc(telegramHandle()) + ' — join for updates and payment news</div></div>' +
         '<a class="btn gold small-btn" href="' + esc(telegramLink()) + '" target="_blank" rel="noopener">' +
         ICONS.telegram + ' Join</a></div>' +
-      '</div>' + apkDownloadCard() + supportCard() + adSlot('b160') +
+      '</div>' + apkDownloadCard() + supportCard() +
       '<button class="btn danger block" data-action="logout">Log out</button>';
   }
 
@@ -4022,6 +4045,8 @@
       (s.quizRewardHard != null
         ? numField('quizRewardHard', 'Quiz Hard reward (৳)', s.quizRewardHard) : '') +
       numField('adDailyLimit', 'Max ads per day', s.adDailyLimit, '1') +
+      numField('adRewardMin', 'Watch ad reward minimum (৳)', s.adRewardMin == null ? 1 : s.adRewardMin) +
+      numField('adRewardMax', 'Watch ad reward maximum (৳)', s.adRewardMax == null ? 2 : s.adRewardMax) +
       numField('spinDailyLimit', 'Max spins per day', s.spinDailyLimit, '1') +
       numField('checkinReward', 'Daily check-in (৳)', s.checkinReward) +
       numField('checkinStreakBonus', '7-day check-in streak bonus (৳)', s.checkinStreakBonus) +
@@ -4450,6 +4475,52 @@
       // refresh claims/balance silently without resetting the wheel
       buildLocalState(); renderTopbar();
       apply(res);
+    }
+  }
+
+
+  function startAdRewardUi() {
+    if (adRun || !guard('ad-reward-start')) return;
+    var begin = function (res) {
+      unguard('ad-reward-start');
+      adRun = { sessionId: res.sessionId, startedAt: Date.now(),
+        seconds: res.seconds || 30 };
+      taskRuns['ad-reward'] = { startedAt: adRun.startedAt,
+        seconds: adRun.seconds, kind: 'ad', sessionId: res.sessionId };
+      render();
+      toast('Watch the ad for 30 seconds, then claim.');
+    };
+    var failStart = function (e) { unguard('ad-reward-start'); toast(e.message); };
+    if (SUPABASE_MODE) {
+      sbRpc('bd_ad_reward', { p_session_id: null }).then(begin).catch(failStart);
+    } else {
+      var res = C.startAdReward(db, S.user.id);
+      if (!res.ok) { failStart(new Error(res.error)); return; }
+      saveLocalDb(); begin(res);
+    }
+  }
+  function claimAdRewardUi() {
+    if (!adRun) { toast('Start the ad first.'); return; }
+    if (!guard('ad-reward-claim')) return;
+    var finish = function (res) {
+      unguard('ad-reward-claim');
+      adRun = null; delete taskRuns['ad-reward'];
+      applyResultBalance(res, res && res.reward);
+      toast('Congratulations! ' + money(res.reward) + ' has been added to your balance.');
+      refreshAndRender();
+    };
+    var failClaim = function (e) {
+      unguard('ad-reward-claim'); toast(e.message);
+      var cb = document.getElementById('claim-ad-reward');
+      if (cb) { cb.disabled = false; cb.classList.remove('is-busy'); cb.textContent = 'Claim reward'; }
+    };
+    if (SUPABASE_MODE) {
+      sbRpc('bd_ad_reward', { p_session_id: adRun.sessionId })
+        .then(finish).catch(failClaim);
+    } else {
+      var res = C.claimAdReward(db, S.user.id, adRun.sessionId);
+      if (!res.ok) { failClaim(new Error(res.error)); return; }
+      saveLocalDb(); finish(res);
     }
   }
 
@@ -5018,7 +5089,7 @@
       localStorage.removeItem(SESSION_KEY); localStorage.removeItem(SB_SESSION_KEY);
       authError = ''; authNotice = '';
       if (SUPABASE_MODE) dbConnected = null;
-      view = 'home'; stopQuizClock(); quizSession = null; taskRuns = {};
+      view = 'home'; stopQuizClock(); quizSession = null; taskRuns = {}; adRun = null;
       clearTimeout(memoryTimer); memorySession = null;
       shareRun = null; resetScratch();
       refreshAndRender();
@@ -5037,6 +5108,8 @@
     else if (action === 'quiz-next') {
       if (quizSession) advanceQuiz(quizSession.index);
     } else if (action === 'quiz-close') { stopQuizClock(); quizSession = null; render(); }
+    else if (action === 'ad-reward-start') startAdRewardUi();
+    else if (action === 'ad-reward-claim') claimAdRewardUi();
     else if (action === 'task-start') startTask(el.getAttribute('data-kind'), el.getAttribute('data-id'));
     else if (action === 'task-claim') claimTask(el.getAttribute('data-kind'), el.getAttribute('data-id'));
     else if (action === 'spin') doSpin();
@@ -5639,7 +5712,10 @@
         quizDailyUltra: Number(get('quizDailyUltra')),
         quizDailyProUltra: Number(get('quizDailyProUltra')),
         quizDailyProUltraXd: Number(get('quizDailyProUltraXd')),
-        adDailyLimit: Number(get('adDailyLimit')), spinDailyLimit: Number(get('spinDailyLimit')),
+        adDailyLimit: Number(get('adDailyLimit')),
+        adRewardMin: Number(get('adRewardMin')),
+        adRewardMax: Number(get('adRewardMax')),
+        spinDailyLimit: Number(get('spinDailyLimit')),
         checkinReward: Number(get('checkinReward')), checkinStreakBonus: Number(get('checkinStreakBonus')),
         missionBonus: Number(get('missionBonus')), missionQuizTarget: Number(get('missionQuizTarget')),
         missionSpinTarget: Number(get('missionSpinTarget')), scratchDailyLimit: Number(get('scratchDailyLimit')),
