@@ -1279,3 +1279,8 @@ body.scrolled .brand .brand-sub{display:none}
 .ad-slot-tag{position:absolute;top:4px;right:8px;font-size:10px;letter-spacing:.06em;text-transform:uppercase;opacity:.45;pointer-events:none;z-index:1}
 .ad-frame{border:0;width:100%;display:block;background:transparent}
 .ad-slot-native .ad-frame{width:100%}
+
+/* v67 double-reward offer box */
+.double-overlay{position:fixed;inset:0;z-index:60;background:rgba(0,0,0,.55);display:flex;align-items:center;justify-content:center;padding:16px;overflow-y:auto}
+.double-box{width:100%;max-width:520px;max-height:92vh;overflow-y:auto;text-align:center}
+.double-box .btn{margin-top:10px}

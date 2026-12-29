@@ -240,7 +240,7 @@
     picture: 'Picture quiz', typing: 'Typing task', search: 'Search task',
     puzzle: 'Daily puzzle', poll: 'Poll vote',
     refplan: 'Referral plan bonus', telegram: 'Telegram join bonus',
-    clawback: 'Referral earnings removed',
+    clawback: 'Referral earnings removed', double: 'Double reward',
     balance_reset: 'Balance reset',
     withdraw_request: 'Withdraw request',
     withdraw_refund: 'Withdraw refund', admin_adjust: 'Admin adjustment'
@@ -282,6 +282,8 @@
   var articleSession = null; // {sessionId, article, startedAt, result}
   var shareRun = null; // {startedAt, sessionId}
   var adRun = null; // v63 {sessionId, startedAt, seconds}
+  var doubleRun = null; // v67 {amount, token, sessionId, step, startedAt, phase}
+  var doubleTimer = null;
   var autoGrantAttempts = {}; // one birthday auto-claim try per user/day
   var challengeSessions = {}; // kind -> {challengeId, payload..., result}
   var puzzleResult = null;
@@ -4212,6 +4214,7 @@
     else if (view === 'support') app.innerHTML = supportView();
     else if (view === 'plans') app.innerHTML = plansView();
     else app.innerHTML = homeView();
+    if (doubleRun) app.innerHTML += doubleBoxHtml();
     if (view === 'earn' && earnTab === 'scratch') initScratchCanvas();
     initAdSlots();
     startCountdownTicker();
@@ -4400,9 +4403,14 @@
       applyResultBalance(res, res.correct ? res.reward : 0);
       render(); // feedback first
       clearTimeout(quizAdvanceTimer);
-      quizAdvanceTimer = setTimeout(function () {
-        advanceQuiz(idx);
-      }, 2500);
+      if (res.correct && res.reward > 0) {
+        // v67: double-reward offer; Next button continues.
+        offerDouble(res.reward, res.doubleToken);
+      } else {
+        quizAdvanceTimer = setTimeout(function () {
+          advanceQuiz(idx);
+        }, 2500);
+      }
       refresh().then(function () {
         if (quizSession === session && session.index === idx &&
             session.picked !== null) render();
@@ -4461,6 +4469,7 @@
         spinResult = 'Congratulations! ' + money(res.prize) + ' has been added to your balance.';
         if (view === 'earn' && earnTab === 'spin') refreshAndRender();
         else refresh();
+        offerDouble(res.prize, res.doubleToken);
       }, 4400);
     };
     if (SUPABASE_MODE) {
@@ -4532,6 +4541,114 @@
     }
   }
 
+  /* ---------------- v67 double reward (2 ads) ----------------
+     After check-in / spin / mystery / quiz reward, offer box:
+     "আপনার reward ডবল করতে ad দেখুন" - watch 2 ads (15s
+     each, sequential server sessions), same amount again. */
+  function offerDouble(amount, token) {
+    if (!(amount > 0) || doubleRun) return;
+    doubleRun = { amount: amount, token: token || null,
+      sessionId: null, step: 0, startedAt: 0, phase: 'offer' };
+    render();
+  }
+  function doubleBoxHtml() {
+    if (!doubleRun) return '';
+    var d = doubleRun;
+    var inner = '';
+    if (d.phase === 'offer') {
+      inner = '<h3>আপনার reward ডবল করতে ad দেখুন</h3>' +
+        '<p class="muted">২টা ad দেখলেই আরো <b>' + money(d.amount) +
+        '</b> আপনার account-এ যোগ হবে।</p>' +
+        '<button class="btn gold block" data-action="double-start">Watch 2 ads</button>' +
+        '<button class="btn plain block" data-action="double-close">No thanks</button>';
+    } else {
+      var remain = Math.ceil(15 - (Date.now() - d.startedAt) / 1000);
+      inner = '<h3>আপনার reward ডবল করতে ad দেখুন</h3>' +
+        '<p class="muted">Ad ' + d.step + ' / 2 — আরো <b>' +
+        money(d.amount) + '</b> পাবেন।</p>' +
+        adSlot('b468') + adSlot('native') +
+        '<button class="btn block" data-action="double-next" id="doubleNextBtn"' +
+        (remain > 0 ? ' disabled>Please wait… ' + plural(remain, 'second')
+          : (d.step >= 2 ? '>Claim double reward' : '>Next ad (2 / 2)')) +
+        '</button>' +
+        '<button class="btn plain block" data-action="double-close">Close</button>';
+    }
+    return '<div class="double-overlay"><div class="card double-box">' +
+      inner + '</div></div>';
+  }
+  function paintDoubleBtn() {
+    var btn = document.getElementById('doubleNextBtn');
+    if (!btn || !doubleRun || doubleRun.phase !== 'watching') return;
+    var remain = Math.ceil(15 - (Date.now() - doubleRun.startedAt) / 1000);
+    if (remain > 0) {
+      btn.disabled = true;
+      btn.textContent = 'Please wait… ' + plural(remain, 'second');
+    } else {
+      btn.disabled = false;
+      btn.textContent = doubleRun.step >= 2
+        ? 'Claim double reward' : 'Next ad (2 / 2)';
+      clearInterval(doubleTimer); doubleTimer = null;
+    }
+  }
+  function doubleCall(token, sessionId) {
+    if (SUPABASE_MODE) {
+      return sbRpc('bd_double_reward',
+        { p_token: token || null, p_session_id: sessionId || null });
+    }
+    var res = C.doubleReward(db, S.user.id, token || null,
+      sessionId || null);
+    if (!res.ok) return Promise.reject(new Error(res.error));
+    saveLocalDb();
+    return Promise.resolve(res);
+  }
+  function startDoubleAd() {
+    if (!doubleRun || !guard('double-start')) return;
+    doubleCall(doubleRun.token, null).then(function (res) {
+      unguard('double-start');
+      if (!doubleRun) return;
+      if (res.doubled) { finishDouble(res); return; }
+      doubleRun.token = res.doubleToken || doubleRun.token;
+      if (res.amount) doubleRun.amount = res.amount;
+      doubleRun.sessionId = res.sessionId;
+      doubleRun.step = res.step || 1;
+      doubleRun.startedAt = Date.now();
+      doubleRun.phase = 'watching';
+      render();
+      clearInterval(doubleTimer);
+      doubleTimer = setInterval(paintDoubleBtn, 500);
+    }).catch(function (e) {
+      unguard('double-start'); toast(e.message); closeDouble();
+    });
+  }
+  function nextDoubleAd() {
+    if (!doubleRun || doubleRun.phase !== 'watching' ||
+        !guard('double-next')) return;
+    doubleCall(doubleRun.token, doubleRun.sessionId).then(function (res) {
+      unguard('double-next');
+      if (!doubleRun) return;
+      if (res.doubled) { finishDouble(res); return; }
+      // First ad done: start the second one right away.
+      doubleRun.phase = 'offer';
+      startDoubleAd();
+    }).catch(function (e) {
+      unguard('double-next'); toast(e.message);
+      if (/no longer|not found|expired/i.test(e.message || '')) closeDouble();
+      else paintDoubleBtn();
+    });
+  }
+  function finishDouble(res) {
+    applyResultBalance(res, res.reward);
+    toast('Congratulations! ' + money(res.reward) +
+      ' double reward has been added to your balance.');
+    closeDouble();
+    refreshAndRender();
+  }
+  function closeDouble() {
+    doubleRun = null;
+    clearInterval(doubleTimer); doubleTimer = null;
+    render();
+  }
+
   function startTask(kind, taskId) {
     var tasks = { ad: S.adTasks, youtube: S.ytTasks, social: S.socialTasks, video: S.videoTasks, visit: S.visitTasks || [], search: S.searchTasks || [] }[kind] || [];
     var task = tasks.find(function (t) { return t.id === taskId; });
@@ -4601,7 +4718,7 @@
     }
   }
 
-  function simpleEarn(rpcName, localFn, successMsg) {
+  function simpleEarn(rpcName, localFn, successMsg, onSuccess) {
     if (!guard('earn-' + rpcName)) return;
     var settle = function () { unguard('earn-' + rpcName); };
     if (SUPABASE_MODE) {
@@ -4610,6 +4727,7 @@
         applyResultBalance(res, res && res.reward);
         toast(typeof successMsg === 'function' ? successMsg(res) : successMsg);
         refreshAndRender();
+        if (onSuccess) onSuccess(res);
       }).catch(function (e) {
         settle(); toast(e.message); refreshAndRender();
       });
@@ -4621,6 +4739,7 @@
       applyResultBalance(res, res.reward);
       toast(typeof successMsg === 'function' ? successMsg(res) : successMsg);
       refreshAndRender();
+      if (onSuccess) onSuccess(res);
     }
   }
   function resetScratch() {
@@ -4767,6 +4886,7 @@
           : 'No prize this time.');
         if (view === 'earn' && earnTab === 'mystery') refreshAndRender();
         else refresh();
+        if (res.prize > 0) offerDouble(res.prize, res.doubleToken);
       }, 900);
     };
     if (SUPABASE_MODE) {
@@ -5118,6 +5238,9 @@
     } else if (action === 'quiz-close') { stopQuizClock(); quizSession = null; render(); }
     else if (action === 'ad-reward-start') startAdRewardUi();
     else if (action === 'ad-reward-claim') claimAdRewardUi();
+    else if (action === 'double-start') startDoubleAd();
+    else if (action === 'double-next') nextDoubleAd();
+    else if (action === 'double-close') closeDouble();
     else if (action === 'task-start') startTask(el.getAttribute('data-kind'), el.getAttribute('data-id'));
     else if (action === 'task-claim') claimTask(el.getAttribute('data-kind'), el.getAttribute('data-id'));
     else if (action === 'spin') doSpin();
@@ -5197,7 +5320,8 @@
       simpleEarn('bd_checkin', function () { return C.checkin(db, S.user.id); },
         function (res) {
           return 'Checked in! ' + plural(res.streak, 'day') + ' streak, you received ' + money(res.reward) + '.';
-        });
+        },
+        function (res) { offerDouble(res.reward, res.doubleToken); });
     }
     else if (action === 'mission-claim') {
       simpleEarn('bd_claim_mission', function () { return C.claimMission(db, S.user.id); },

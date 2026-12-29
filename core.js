@@ -542,14 +542,14 @@
 
   function createDb() {
     return {
-      version: 24, settings: defaultSettings(), users: [], ledger: [],
+      version: 25, settings: defaultSettings(), users: [], ledger: [],
       referrals: [], claims: [], withdraws: [],
       quizQuestions: SEED_QUIZ.map(function (q, i) {
         return { id: 'quiz_' + (i + 1), question: q.question, options: q.options.slice(),
           answer: q.answer, difficulty: q.difficulty, active: true };
       }),
       adTasks: [], ytTasks: [], socialTasks: [], videoTasks: [], visitTasks: [],
-      searchTasks: [], taskChallenges: [], adRewardSessions: [],
+      searchTasks: [], taskChallenges: [], adRewardSessions: [], doubleAdSessions: [],
       polls: [], pollVotes: [],
       puzzleOverride: null, puzzleOverrides: {},
       articles: [], articleSessions: [], giftItems: [], giftOrders: [],
@@ -829,7 +829,9 @@
     // v66: Watch Ads shows Unlimited; hidden cap is 60/day
     // for everyone (no plan multiplier on ads).
     if (oldVersion < 24) db.settings.adDailyLimit = 60;
-    db.version = 24;
+    // v67: double-reward ad sessions.
+    if (!Array.isArray(db.doubleAdSessions)) db.doubleAdSessions = [];
+    db.version = 25;
     return db;
   }
 
@@ -862,7 +864,7 @@
     math: 1, hourly: 1, memory: 1, campaign: 1, plan: 1,
     visit: 1, article: 1, share: 1, refcontest: 1, welcome: 1, birthday: 1,
     captcha: 1, word: 1, truefalse: 1, picture: 1, typing: 1,
-    search: 1, puzzle: 1, poll: 1, refplan: 1, telegram: 1
+    search: 1, puzzle: 1, poll: 1, refplan: 1, telegram: 1, double: 1
   };
   // Referral-money bucket (v35): these credits form the separate
   // referral balance that can be withdrawn without a plan.
@@ -876,7 +878,7 @@
     luckydraw: 1, mystery: 1, math: 1, hourly: 1, memory: 1,
     visit: 1, article: 1, share: 1, refcontest: 1,
     captcha: 1, word: 1, truefalse: 1, picture: 1, typing: 1,
-    search: 1, puzzle: 1, poll: 1
+    search: 1, puzzle: 1, poll: 1, double: 1
   };
   // Campaign pays an extra % on these (same base earnings). NOT referral
   // bonus / commission / level bonus / admin adjust / withdraw refund,
@@ -900,7 +902,7 @@
     hourly: 1, memory: 1, proof: 1, promo: 1,
     visit: 1, article: 1, share: 1,
     captcha: 1, word: 1, truefalse: 1, picture: 1, typing: 1,
-    search: 1, puzzle: 1, poll: 1, campaign: 1, plan: 1
+    search: 1, puzzle: 1, poll: 1, campaign: 1, plan: 1, double: 1
   };
   // Minimum spacing between earning claims (anti-bot clicking).
   // Check-in, hourly, mission and promo are exempt.
@@ -1461,6 +1463,7 @@
       id: uid('led'), userId: user.id, type: type, amount: round2(amount),
       balanceAfter: user.balance, note: note || '',
       referredId: meta && meta.referredId ? meta.referredId : null,
+      doubleOf: meta && meta.doubleOf ? meta.doubleOf : null,
       clawedBackAt: null,
       createdAt: new Date(now || Date.now()).toISOString()
     };
@@ -1811,11 +1814,13 @@
     var reward = correct ? quizRewardFor(db, difficulty) : 0;
     var capErr = capError(db, userId, reward, now); if (capErr) return fail(capErr);
     addClaim(db, userId, 'quiz', questionId, reward, now, { correct: correct });
-    if (reward > 0) addLedger(db, g.user, 'quiz', reward, 'Quiz — correct answer', now);
+    var quizEntry = reward > 0
+      ? addLedger(db, g.user, 'quiz', reward, 'Quiz — correct answer', now) : null;
     maybePayReferral(db, g.user, now);
     maybeWelcome(db, g.user, now); maybeBirthday(db, g.user, now);
     var st = quizState(db, userId, now);
     return ok({ correct: correct, reward: reward, correctOption: q.answer,
+      doubleToken: quizEntry ? quizEntry.id : null,
       balance: g.user.balance, difficulty: difficulty,
       quizTier: st.quizTier, quizCorrectTotal: st.quizCorrectTotal,
       quizNextTierAt: st.quizNextTierAt,
@@ -1982,6 +1987,106 @@
       leftToday: Math.max(0, limit - today.length - 1) });
   }
 
+  /* ---------- v67 double reward by watching 2 ads ----------
+     After a check-in / spin / mystery / quiz reward the user
+     may watch 2 ads (15s each, sequential server sessions)
+     to receive the same amount again. The token is the
+     original ledger entry id; with no token the latest
+     eligible entry (10 minutes, not yet doubled) is used,
+     which is how Supabase mode starts (its reward RPCs do
+     not return the ledger id). One double per reward,
+     idempotent final claim. */
+  var DOUBLE_TYPES = { checkin: 1, spin: 1, mystery: 1, quiz: 1 };
+  var DOUBLE_AD_SECONDS = 15;
+  function doubleEntry(db, userId, token, now) {
+    var nowMs = now || Date.now();
+    var doubled = {};
+    db.claims.forEach(function (c) {
+      if (c.userId === userId && c.kind === 'double') doubled[c.refId] = c;
+    });
+    if (token) {
+      var e = db.ledger.find(function (l) {
+        return l.id === token && l.userId === userId;
+      });
+      if (!e || !DOUBLE_TYPES[e.type] || !(e.amount > 0)) return null;
+      return { entry: e, paid: doubled[e.id] || null };
+    }
+    var best = null;
+    db.ledger.forEach(function (l) {
+      if (l.userId !== userId || !DOUBLE_TYPES[l.type] ||
+          !(l.amount > 0) || doubled[l.id]) return;
+      var t = new Date(l.createdAt).getTime();
+      if (nowMs - t > 600000) return;
+      if (!best || t >= new Date(best.createdAt).getTime()) best = l;
+    });
+    return best ? { entry: best, paid: null } : null;
+  }
+  function doubleReward(db, userId, token, sessionId, now) {
+    var g = guardEarn(db, userId, now); if (g.error) return fail(g.error);
+    if (!Array.isArray(db.doubleAdSessions)) db.doubleAdSessions = [];
+    var nowMs = now || Date.now();
+    var found = doubleEntry(db, userId, token, now);
+    if (!found) return fail('This reward can no longer be doubled.');
+    var entry = found.entry;
+    if (found.paid) {
+      return ok({ reward: found.paid.amount, balance: g.user.balance,
+        doubled: true, alreadyClaimed: true, doubleToken: entry.id });
+    }
+    if (nowMs - new Date(entry.createdAt).getTime() > 600000) {
+      return fail('This reward can no longer be doubled.');
+    }
+    var sessions = db.doubleAdSessions.filter(function (x) {
+      return x.userId === userId && x.token === entry.id;
+    });
+    var completed = sessions.filter(function (x) { return x.completedAt; });
+    if (!sessionId) {
+      // Start the next ad. A live uncompleted session is
+      // returned as-is, so the 2 ads cannot run in parallel.
+      var live = sessions.find(function (x) {
+        return !x.completedAt &&
+          nowMs - new Date(x.startedAt).getTime() <= 600000;
+      });
+      if (live) {
+        return ok({ sessionId: live.id, seconds: DOUBLE_AD_SECONDS,
+          step: completed.length + 1, amount: entry.amount,
+          source: entry.type, doubleToken: entry.id });
+      }
+      if (completed.length >= 2) {
+        return fail('Please claim your double reward.');
+      }
+      var session = { id: uid('dbl'), userId: userId, token: entry.id,
+        startedAt: new Date(nowMs).toISOString(), completedAt: null };
+      db.doubleAdSessions.push(session);
+      return ok({ sessionId: session.id, seconds: DOUBLE_AD_SECONDS,
+        step: completed.length + 1, amount: entry.amount,
+        source: entry.type, doubleToken: entry.id });
+    }
+    var sess = sessions.find(function (x) { return x.id === sessionId; });
+    if (!sess) return fail('Ad session not found. Please start again.');
+    if (!sess.completedAt) {
+      var elapsed = (nowMs - new Date(sess.startedAt).getTime()) / 1000;
+      if (isNaN(elapsed) || elapsed < DOUBLE_AD_SECONDS) {
+        return fail('Watch the ad for the full time first, then continue.');
+      }
+      if (elapsed > 600) return fail('Ad session expired. Please start again.');
+      sess.completedAt = new Date(nowMs).toISOString();
+      completed = sessions.filter(function (x) { return x.completedAt; });
+    }
+    if (completed.length < 2) {
+      return ok({ needMore: true, step: completed.length,
+        amount: entry.amount, source: entry.type,
+        doubleToken: entry.id });
+    }
+    var capErr = capError(db, userId, entry.amount, now);
+    if (capErr) return fail(capErr);
+    addClaim(db, userId, 'double', entry.id, entry.amount, now);
+    addLedger(db, g.user, 'double', entry.amount,
+      'Double reward — ' + entry.type, now, { doubleOf: entry.id });
+    maybePayReferral(db, g.user, now);
+    return ok({ reward: entry.amount, balance: g.user.balance,
+      doubled: true, doubleToken: entry.id });
+  }
+
   function spin(db, userId, randValue, now) {
     var g = guardEarn(db, userId, now); if (g.error) return fail(g.error);
     var cdErr = cooldownError(db, userId, now); if (cdErr) return fail(cdErr);
@@ -2000,10 +2105,10 @@
     var prize = SPIN_SEGMENTS[idx].prize;
     var capErr = capError(db, userId, prize, now); if (capErr) return fail(capErr);
     addClaim(db, userId, 'spin', null, prize, now);
-    addLedger(db, g.user, 'spin', prize, 'Spin reward', now); // prize is always >= 1
+    var spinEntry = addLedger(db, g.user, 'spin', prize, 'Spin reward', now); // prize is always >= 1
     maybePayReferral(db, g.user, now);
     maybeWelcome(db, g.user, now); maybeBirthday(db, g.user, now);
-    return ok({ prize: prize, segmentIndex: idx, balance: g.user.balance, spinsLeft: spinLimit - today.length - 1 });
+    return ok({ prize: prize, segmentIndex: idx, balance: g.user.balance, doubleToken: spinEntry.id, spinsLeft: spinLimit - today.length - 1 });
   }
 
   function dhakaDateOffset(now, days) {
@@ -2026,11 +2131,11 @@
     g.user.checkinStreak = newStreak;
     g.user.lastCheckinDate = today;
     addClaim(db, userId, 'checkin', null, total, now);
-    if (total > 0) addLedger(db, g.user, 'checkin', total,
-      'Daily check-in (' + g.user.checkinStreak + '-day streak)' + (streakBonus ? ' + 7-day bonus' : ''), now);
+    var checkinEntry = total > 0 ? addLedger(db, g.user, 'checkin', total,
+      'Daily check-in (' + g.user.checkinStreak + '-day streak)' + (streakBonus ? ' + 7-day bonus' : ''), now) : null;
     maybePayReferral(db, g.user, now);
     maybeWelcome(db, g.user, now); maybeBirthday(db, g.user, now);
-    return ok({ reward: total, streak: g.user.checkinStreak, streakBonus: streakBonus, balance: g.user.balance });
+    return ok({ reward: total, streak: g.user.checkinStreak, streakBonus: streakBonus, balance: g.user.balance, doubleToken: checkinEntry ? checkinEntry.id : null });
   }
   function checkinState(db, userId, now) {
     var user = findUser(db, userId);
@@ -2519,9 +2624,9 @@
     if (prize > cap) prize = cap;
     var capErr = capError(db, userId, prize, now); if (capErr) return fail(capErr);
     addClaim(db, userId, 'mystery', null, prize, now);
-    if (prize > 0) addLedger(db, g.user, 'mystery', prize, 'Mystery box reward', now);
+    var mysteryEntry = prize > 0 ? addLedger(db, g.user, 'mystery', prize, 'Mystery box reward', now) : null;
     maybePayReferral(db, g.user, now);
-    return ok({ prize: prize, balance: g.user.balance, left: limit - today.length - 1 });
+    return ok({ prize: prize, balance: g.user.balance, doubleToken: mysteryEntry ? mysteryEntry.id : null, left: limit - today.length - 1 });
   }
 
   /* ---------- math task ---------- */
@@ -4382,7 +4487,7 @@
   }
 
   function validateDb(db) {
-    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12 || db.version === 13 || db.version === 14 || db.version === 15 || db.version === 16 || db.version === 17 || db.version === 18 || db.version === 19 || db.version === 20 || db.version === 21 || db.version === 22 || db.version === 23 || db.version === 24) &&
+    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12 || db.version === 13 || db.version === 14 || db.version === 15 || db.version === 16 || db.version === 17 || db.version === 18 || db.version === 19 || db.version === 20 || db.version === 21 || db.version === 22 || db.version === 23 || db.version === 24 || db.version === 25) &&
       Array.isArray(db.users) && Array.isArray(db.ledger) &&
       db.settings && Array.isArray(db.quizQuestions) && Array.isArray(db.adTasks) &&
       Array.isArray(db.ytTasks) && Array.isArray(db.withdraws) && Array.isArray(db.claims));
@@ -4419,7 +4524,8 @@
     quizDailyLimitForUser: quizDailyLimitForUser,
     answerQuiz: answerQuiz, claimTimedTask: claimTimedTask, canStartTimedTask: canStartTimedTask,
     AD_WATCH_SECONDS: AD_WATCH_SECONDS, startAdReward: startAdReward,
-    claimAdReward: claimAdReward, spin: spin,
+    claimAdReward: claimAdReward, doubleReward: doubleReward,
+    DOUBLE_AD_SECONDS: DOUBLE_AD_SECONDS, spin: spin,
     checkin: checkin, checkinState: checkinState,
     missionState: missionState, claimMission: claimMission,
     scratch: scratch, redeemPromo: redeemPromo,
