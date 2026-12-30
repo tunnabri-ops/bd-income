@@ -838,6 +838,21 @@
   function findUser(db, userId) { return db.users.find(function (u) { return u.id === userId; }) || null; }
   function validPhone(phone) { return /^01[3-9]\d{8}$/.test(String(phone || '').trim()); }
   function validEmail(email) { return /^[^\s@]+@[^\s@]+\.[^\s@]{2,}$/.test(String(email || '').trim()); }
+// v68: disposable/temporary email domains blocked at NEW
+  // signup only (exact domain + subdomains). Existing accounts
+  // and login/forgot-password are untouched.
+  var DISPOSABLE_EMAIL_DOMAINS = ['konceptuel.com', 'miaak.com', 'gmeenramy.com', '5ivedom.com', 'vtmpj.net', 'blogwoman.com', 'ripelane.com', 'suboys.com', 'indoroot.com', 'tapi.re', 'dfwzm.net', 'bwmyga.com', 'tanpony.com', 'rankbro.com', 'addrin.uk', 'f5.si', 'getslabel.com', 'choco.la', 'adadad.uk', 'bangban.uk', 'obcma.com', 'ooynib.com', 'nspremium.com', 'ruutukf.com', 'olipii.com'];
+  var DISPOSABLE_EMAIL_ERROR =
+    'অস্থায়ী ইমেইল দিয়ে অ্যাকাউন্ট খোলা যাবে না। আপনার আসল Gmail ব্যবহার করুন।';
+  function isDisposableEmail(email) {
+    var clean = String(email || '').trim().toLowerCase();
+    var at = clean.lastIndexOf('@');
+    if (at < 0) return false;
+    var domain = clean.slice(at + 1).replace(/\.+$/, '');
+    return DISPOSABLE_EMAIL_DOMAINS.some(function (d) {
+      return domain === d || domain.slice(-(d.length + 1)) === '.' + d;
+    });
+  }
   function validUrl(url) { return /^https?:\/\/[^\s]+\.[^\s]+$/.test(String(url || '').trim()); }
 
   function makeReferralCode(db, name) {
@@ -1547,6 +1562,7 @@
     if (name.length < 3) return fail('Enter a valid name (at least 3 characters).');
     if (!validPhone(phone)) return fail('Enter a valid 11-digit mobile number (starting with 01).');
     if (!validEmail(email)) return fail('Enter a valid email address.');
+    if (isDisposableEmail(email)) return fail(DISPOSABLE_EMAIL_ERROR);
     if (!input.passHash) return fail('Enter a password.');
     if (db.users.some(function (u) { return u.email === email; })) return fail('An account with this email already exists. Please log in.');
     if (db.users.some(function (u) { return u.phone === phone; })) return fail('An account with this mobile number already exists. Please log in.');
@@ -3870,6 +3886,7 @@
   function requestSignupOtp(db, email, phone, now, rand) {
     var clean = String(email || '').trim().toLowerCase();
     if (!validEmail(clean)) return fail('Enter a valid email address.');
+    if (isDisposableEmail(clean)) return fail(DISPOSABLE_EMAIL_ERROR);
     if (!Array.isArray(db.signupOtps)) db.signupOtps = [];
     if (db.users.some(function (u) { return u.email === clean; })) {
       return fail('An account with this email already exists. Please log in.');
@@ -4501,6 +4518,8 @@
     LEVEL_THRESHOLDS: LEVEL_THRESHOLDS,
     createDb: createDb, migrateDb: migrateDb, defaultSettings: defaultSettings, dhakaDate: dhakaDate,
     validPhone: validPhone, validEmail: validEmail, validUrl: validUrl,
+    isDisposableEmail: isDisposableEmail,
+    DISPOSABLE_EMAIL_ERROR: DISPOSABLE_EMAIL_ERROR,
     registerUser: registerUser, loginUser: loginUser, confirmTelegram: confirmTelegram,
     verifyTelegramBot: verifyTelegramBot, RECHARGE_OPERATORS: RECHARGE_OPERATORS,
     addNotification: addNotification, broadcastNotification: broadcastNotification,

@@ -1171,6 +1171,9 @@
     return !SUPABASE_MODE || !!S.settings.otpEnabled;
   }
   function requestSignupCode(input) {
+    if (C.isDisposableEmail(input.email)) {
+      return Promise.reject(new Error(C.DISPOSABLE_EMAIL_ERROR));
+    }
     pendingRegister = input;
     if (SUPABASE_MODE) {
       return sendOtpRequest({ action: 'signup_request',
@@ -5659,6 +5662,9 @@
       var input = { name: get('name'), phone: get('phone'), email: get('email'),
         password: get('password'), referralCode: get('referralCode').toUpperCase() };
       if (input.password.length < 6) { authError = 'Enter a password of at least 6 characters.'; done(); render(); return; }
+      if (C.isDisposableEmail(input.email)) {
+        authError = C.DISPOSABLE_EMAIL_ERROR; authNotice = ''; done(); render(); return;
+      }
       if (signupOtpOn()) {
         requestSignupCode(input).then(done, function (e) {
           authError = e.message; authNotice = ''; done(); render();
