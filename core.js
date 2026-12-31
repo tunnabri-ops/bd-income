@@ -1964,11 +1964,14 @@
 
 
   var AD_WATCH_SECONDS = 30;
-  function adRewardRange(db) {
+  function adRewardRange(db, user, now) {
     var lo = round2(db.settings.adRewardMin == null ? 1 : db.settings.adRewardMin);
     var hi = round2(db.settings.adRewardMax == null ? 2 : db.settings.adRewardMax);
     if (!(lo > 0)) lo = 1;
     if (!(hi >= lo)) hi = lo;
+    // v74: active plan holders earn double ads income
+    // (free/expired 1-2, plan 2-4 with default settings).
+    if (user && activePlan(db, user, now)) { lo = round2(lo * 2); hi = round2(hi * 2); }
     return { min: lo, max: hi };
   }
   function adDailyLimitFor(db, user, now) {
@@ -1997,7 +2000,7 @@
     var session = { id: uid('ad'), userId: userId,
       startedAt: new Date(now || Date.now()).toISOString(), claimed: false };
     db.adRewardSessions.push(session);
-    var range = adRewardRange(db);
+    var range = adRewardRange(db, g.user, now);
     return ok({ sessionId: session.id, seconds: AD_WATCH_SECONDS,
       rewardMin: range.min, rewardMax: range.max,
       leftToday: Math.max(0, limit - today.length) });
@@ -2030,7 +2033,7 @@
     if (today.length >= limit) {
       return fail('Please try again tomorrow.');
     }
-    var range = adRewardRange(db);
+    var range = adRewardRange(db, g.user, now);
     var r = (typeof randValue === 'number' && randValue >= 0 && randValue <= 1)
       ? randValue : Math.random();
     var reward = round2(range.min + r * (range.max - range.min));

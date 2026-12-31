@@ -1634,7 +1634,7 @@
       '<p class="small muted" style="margin:4px 0 12px">No extra bonus<br>' +
       '<b>' + plural(quizDailyLimitForPlan('free'), 'quiz') +
       '</b> a day • daily task limits <b>x1</b><br>' +
-      planCapText('free') + '</p>' +
+      planCapText('free') + '<br><b>Unlimited ads</b></p>' +
       '<button class="btn plain block" disabled>' +
       (!cur ? 'Current plan: Free' : 'Free plan') + '</button></div>';
     html += PLAN_DEFS.filter(function(d){return d.id!=='proultraxd';}).map(function (d) {
@@ -1649,7 +1649,7 @@
         '<p class="small muted" style="margin:4px 0 12px">Extra <b>' + bonus + '% bonus</b> on every earning<br>' +
         '<b>' + plural(quizDailyLimitForPlan(d.id), 'quiz') + '</b> a day • daily task limits <b>x' +
         planMultFor(d.id) + '</b><br>' +
-        planCapText(d.id) + '<br>Maximum withdraw <b>' +
+        planCapText(d.id) + '<br><b>Unlimited ads — double ads income</b><br>Maximum withdraw <b>' +
         money(planWithdrawMax(d.id)) + '</b></p>' +
         '<button class="btn plan-buy-btn ' + (selectedPlan === d.id ? 'plain' : '') + ' block" data-action="plan-select" data-plan="' + d.id + '"' +
         (pending ? ' disabled' : '') + '>' +
@@ -1855,7 +1855,7 @@
         quizLeft + ' of ' + quizDailyInfo().limit + ' left today • ' + quizTierInfo().correctTotal +
           (quizTierInfo().nextAt ? ' / ' + quizTierInfo().nextAt + ' to ' + quizTierInfo().nextLabel
             : ' correct in total')) +
-      earnTile('ad', ICONS.ad, true, 'Watch ads', 'Watch 30 seconds, earn ' + money(s.adRewardMin == null ? 1 : s.adRewardMin) + '–' + money(s.adRewardMax == null ? 2 : s.adRewardMax), 'Unlimited') +
+      earnTile('ad', ICONS.ad, true, 'Watch ads', 'Watch 30 seconds, earn ' + adRewardText(), 'Unlimited') +
       earnTile('youtube', ICONS.youtube, false, 'YouTube tasks', 'Channel subscribe tasks', S.ytTasks.length ? plural(S.ytTasks.length, 'task') + ' available' : 'Coming soon') +
       earnTile('spin', ICONS.spin, true, 'Spin', 'Win ' + money(1) + '–' + money(10) + ' every spin', plural(spinLeft, 'spin') + ' left today') +
       earnTile('scratch', ICONS.gift, false, 'Scratch card', 'Scratch to win up to ' + money(5), plural(scratchLeft, 'card') + ' left today') +
@@ -2180,12 +2180,19 @@
   }
 
 
+  function adRewardText() {
+    var s = S.settings;
+    var mult = currentPlan() ? 2 : 1;
+    return money((s.adRewardMin == null ? 1 : s.adRewardMin) * mult) + '–' +
+      money((s.adRewardMax == null ? 2 : s.adRewardMax) * mult);
+  }
   function watchAdsView() {
     var s = S.settings;
     var limit = Math.max(0, Math.floor(s.adDailyLimit == null ? 60 : s.adDailyLimit) || 0);
     var left = Math.max(0, limit - claimsToday('ad').length);
-    var rMin = s.adRewardMin == null ? 1 : s.adRewardMin;
-    var rMax = s.adRewardMax == null ? 2 : s.adRewardMax;
+    var rMult = currentPlan() ? 2 : 1;
+    var rMin = (s.adRewardMin == null ? 1 : s.adRewardMin) * rMult;
+    var rMax = (s.adRewardMax == null ? 2 : s.adRewardMax) * rMult;
     var html = '<div class="card task-card-head" style="padding-right:44px">' +
       '<img class="task-logo-badge" src="logo-192.png" alt="">' +
       '<h2>Earn by watching ads</h2>' +
