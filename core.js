@@ -543,7 +543,7 @@
 
   function createDb() {
     return {
-      version: 31, settings: defaultSettings(), users: [], ledger: [],
+      version: 32, settings: defaultSettings(), users: [], ledger: [],
       referrals: [], claims: [], withdraws: [],
       quizQuestions: SEED_QUIZ.map(function (q, i) {
         return { id: 'quiz_' + (i + 1), question: q.question, options: q.options.slice(),
@@ -561,7 +561,7 @@
       supportTickets: [], luckyDraws: [],
       mathChallenges: [], memoryChallenges: [], planOrders: [],
       pushSubscriptions: [], pushQueue: [], fcmTokens: [], pushConfig: { publicKey: '' },
-      passwordOtps: [], signupOtps: []
+      passwordOtps: [], signupOtps: [], signupVerifications: []
     };
   }
 
@@ -646,7 +646,7 @@
      'visitTasks', 'articles', 'articleSessions', 'giftItems',
      'giftOrders', 'refContestAwards',
      'searchTasks', 'taskChallenges', 'polls', 'pollVotes',
-     'passwordOtps', 'signupOtps'
+     'passwordOtps', 'signupOtps', 'signupVerifications'
     ].forEach(function (k) { if (!Array.isArray(db[k])) db[k] = []; });
     db.users.forEach(function (u) {
       if (!u.telegramVerifyCode) u.telegramVerifyCode = makeVerifyCode(db);
@@ -868,7 +868,9 @@
     // v78: anti-bot -- quiz answer cooldown, one active ad
     // session, promo guess cooldown (promoAttempts above).
     if (!Array.isArray(db.promoAttempts)) db.promoAttempts = [];
-    db.version = 31;
+    // v79: OTP-verified signup marker (single-use, 30 minutes).
+    if (!Array.isArray(db.signupVerifications)) db.signupVerifications = [];
+    db.version = 32;
     return db;
   }
 
@@ -889,6 +891,21 @@
     return DISPOSABLE_EMAIL_DOMAINS.some(function (d) {
       return domain === d || domain.slice(-(d.length + 1)) === '.' + d;
     });
+  }
+  // v79: Gmail/googlemail aliases are the same inbox: dots in
+  // the local part and any +tag are ignored by Gmail, so
+  // duplicate checks compare this normalized form. The stored
+  // email stays exactly as entered (login unchanged).
+  function normalizeEmail(email) {
+    var clean = String(email || '').trim().toLowerCase();
+    var at = clean.lastIndexOf('@');
+    if (at < 0) return clean;
+    var local = clean.slice(0, at), domain = clean.slice(at + 1);
+    if (domain === 'gmail.com' || domain === 'googlemail.com') {
+      local = local.split('+')[0].replace(/\./g, '');
+      domain = 'gmail.com';
+    }
+    return local + '@' + domain;
   }
   function validUrl(url) { return /^https?:\/\/[^\s]+\.[^\s]+$/.test(String(url || '').trim()); }
 
@@ -1619,8 +1636,23 @@
     if (!validEmail(email)) return fail('Enter a valid email address.');
     if (isDisposableEmail(email)) return fail(DISPOSABLE_EMAIL_ERROR);
     if (!input.passHash) return fail('Enter a password.');
-    if (db.users.some(function (u) { return u.email === email; })) return fail('An account with this email already exists. Please log in.');
+    if (db.users.some(function (u) {
+      return normalizeEmail(u.email) === normalizeEmail(email);
+    })) return fail('An account with this email already exists. Please log in.');
     if (db.users.some(function (u) { return u.phone === phone; })) return fail('An account with this mobile number already exists. Please log in.');
+    // v79: with OTP on, profile creation needs a fresh
+    // OTP-verified marker for this exact email (single-use,
+    // 30 minutes) -- direct signup without the code cannot
+    // create an account. OTP off keeps the old direct flow.
+    var nowMs = now || Date.now();
+    if (!Array.isArray(db.signupVerifications)) db.signupVerifications = [];
+    var marker = db.signupVerifications.find(function (m) {
+      return m.email === email && !m.usedAt &&
+        new Date(m.expiresAt).getTime() > nowMs;
+    }) || null;
+    if (db.settings.otpEnabled && !marker) {
+      return fail('Email verification required. Please verify your email with the code we sent, then try again.');
+    }
 
     var referrer = null;
     var refCode = String(input.referralCode || '').trim().toUpperCase();
@@ -1647,6 +1679,7 @@
       createdAt: new Date(now || Date.now()).toISOString()
     };
     db.users.push(user);
+    if (marker) marker.usedAt = new Date(nowMs).toISOString();
     addNotification(db, user.id, 'BD INCOME',
       'স্বাগতম! 🎉 Telegram join করে bonus নিন, কাজ করুন এবং ইনকাম শুরু করুন', 'system', now);
 
@@ -4015,7 +4048,9 @@
     if (!validEmail(clean)) return fail('Enter a valid email address.');
     if (isDisposableEmail(clean)) return fail(DISPOSABLE_EMAIL_ERROR);
     if (!Array.isArray(db.signupOtps)) db.signupOtps = [];
-    if (db.users.some(function (u) { return u.email === clean; })) {
+    if (db.users.some(function (u) {
+      return normalizeEmail(u.email) === normalizeEmail(clean);
+    })) {
       return fail('An account with this email already exists. Please log in.');
     }
     if (phone && db.users.some(function (u) {
@@ -4073,6 +4108,18 @@
       return fail('This code is not valid. Check the code and try again.');
     }
     row.usedAt = new Date(nowMs).toISOString();
+    // v79: single-use verified marker (30 minutes) that
+    // registerUser requires when OTP is on.
+    if (!Array.isArray(db.signupVerifications)) db.signupVerifications = [];
+    db.signupVerifications = db.signupVerifications.filter(function (m) {
+      return m.email !== clean || m.usedAt;
+    });
+    db.signupVerifications.push({
+      id: uid('sver'), email: clean,
+      verifiedAt: new Date(nowMs).toISOString(),
+      expiresAt: new Date(nowMs + 30 * 60000).toISOString(),
+      usedAt: null
+    });
     return ok({});
   }
   function adminResetDob(db, userId) {
@@ -4631,7 +4678,7 @@
   }
 
   function validateDb(db) {
-    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12 || db.version === 13 || db.version === 14 || db.version === 15 || db.version === 16 || db.version === 17 || db.version === 18 || db.version === 19 || db.version === 20 || db.version === 21 || db.version === 22 || db.version === 23 || db.version === 24 || db.version === 25 || db.version === 26 || db.version === 27 || db.version === 28 || db.version === 29 || db.version === 30 || db.version === 31) &&
+    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12 || db.version === 13 || db.version === 14 || db.version === 15 || db.version === 16 || db.version === 17 || db.version === 18 || db.version === 19 || db.version === 20 || db.version === 21 || db.version === 22 || db.version === 23 || db.version === 24 || db.version === 25 || db.version === 26 || db.version === 27 || db.version === 28 || db.version === 29 || db.version === 30 || db.version === 31 || db.version === 32) &&
       Array.isArray(db.users) && Array.isArray(db.ledger) &&
       db.settings && Array.isArray(db.quizQuestions) && Array.isArray(db.adTasks) &&
       Array.isArray(db.ytTasks) && Array.isArray(db.withdraws) && Array.isArray(db.claims));
@@ -4645,7 +4692,7 @@
     LEVEL_THRESHOLDS: LEVEL_THRESHOLDS,
     createDb: createDb, migrateDb: migrateDb, defaultSettings: defaultSettings, dhakaDate: dhakaDate,
     validPhone: validPhone, validEmail: validEmail, validUrl: validUrl,
-    isDisposableEmail: isDisposableEmail,
+    isDisposableEmail: isDisposableEmail, normalizeEmail: normalizeEmail,
     DISPOSABLE_EMAIL_ERROR: DISPOSABLE_EMAIL_ERROR,
     registerUser: registerUser, loginUser: loginUser, confirmTelegram: confirmTelegram,
     verifyTelegramBot: verifyTelegramBot, RECHARGE_OPERATORS: RECHARGE_OPERATORS,
