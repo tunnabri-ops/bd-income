@@ -2120,8 +2120,11 @@
       if (quizSession.busy) dis = 'disabled';
       if (quizSession.picked !== null) {
         dis = 'disabled';
-        if (i === quizSession.correctOption) cls += ' correct';
-        else if (i === quizSession.picked) cls += ' wrong';
+        // v78: server no longer reveals the correct option;
+        // only the user's own pick is highlighted.
+        if (i === quizSession.picked) {
+          cls += quizSession.lastCorrect ? ' correct' : ' wrong';
+        }
       }
       html += '<button class="' + cls + '" data-action="quiz-answer" data-option="' + i + '" ' + dis + '>' +
         ['A', 'B', 'C', 'D'][i] + '. ' + esc(opt) + '</button>';
@@ -2131,8 +2134,8 @@
         (quizSession.lastCorrect
           ? 'Correct answer! ' + money(quizSession.lastReward) + ' has been added to your balance.'
           : quizSession.picked === -1
-            ? 'Time is up! No reward for this question. The correct answer is shown in green.'
-            : 'Wrong answer. The correct answer is shown in green.') + '</div>' +
+            ? 'Time is up! No reward for this question.'
+            : 'Wrong answer. No reward for this question.') + '</div>' +
         '<button class="btn block" data-action="quiz-next">' +
         (quizSession.index + 1 >= quizSession.queue.length ? 'See result' : 'Next question') +
         '</button><p class="small muted center">Continuing automatically…</p>';
@@ -4312,8 +4315,7 @@
     }
     var queue = pool.map(function (q) { return q.id; }); // unlimited
     if (!queue.length) { toast('No quiz questions available yet.'); quizSession = null; render(); return; }
-    quizSession = { queue: queue, index: 0, picked: null, correctOption: null,
-      lastCorrect: false, lastReward: 0, correctCount: 0, earned: 0, busy: false };
+    quizSession = { queue: queue, index: 0, picked: null, lastCorrect: false, lastReward: 0, correctCount: 0, earned: 0, busy: false };
     render();
     startQuizClock();
   }
@@ -4356,7 +4358,6 @@
     clearTimeout(quizAdvanceTimer); quizAdvanceTimer = null;
     quizSession.index++;
     quizSession.picked = null;
-    quizSession.correctOption = null;
     quizSession.lastCorrect = false;
     quizSession.lastReward = 0;
     quizSession.busy = false;
@@ -4375,7 +4376,6 @@
       if (quizSession !== session || session.index !== idx) return;
       session.busy = false;
       session.picked = option;
-      session.correctOption = res.correctOption;
       session.lastCorrect = !!res.correct;
       session.lastReward = res.reward || 0;
       if (res.correct) {
@@ -4406,7 +4406,6 @@
       if (quizSession !== session) return;
       session.busy = false;
       session.picked = null;
-      session.correctOption = null;
       session.lastCorrect = false;
       session.lastReward = 0;
       toast(err && err.message ? err.message : 'Could not submit your answer. Please try again.');
@@ -5999,7 +5998,9 @@
       var promoCode = get('code').toUpperCase();
       if (SUPABASE_MODE) {
         sbRpc('bd_redeem_promo', { p_code: promoCode })
-          .then(function (res) { done(); applyResultBalance(res, res.amount); toast('Promo bonus ' + money(res.amount) + ' has been added to your balance.'); refreshAndRender(); })
+          .then(function (res) { done();
+            if (res && res.ok === false) { toast(res.error); return; }
+            applyResultBalance(res, res.amount); toast('Promo bonus ' + money(res.amount) + ' has been added to your balance.'); refreshAndRender(); })
           .catch(function (e) { done(); toast(e.message); });
       } else {
         var pr = C.redeemPromo(db, S.user.id, promoCode); done();

@@ -543,7 +543,7 @@
 
   function createDb() {
     return {
-      version: 30, settings: defaultSettings(), users: [], ledger: [],
+      version: 31, settings: defaultSettings(), users: [], ledger: [],
       referrals: [], claims: [], withdraws: [],
       quizQuestions: SEED_QUIZ.map(function (q, i) {
         return { id: 'quiz_' + (i + 1), question: q.question, options: q.options.slice(),
@@ -555,7 +555,7 @@
       puzzleOverride: null, puzzleOverrides: {},
       articles: [], articleSessions: [], giftItems: [], giftOrders: [],
       refContestAwards: [],
-      promoCodes: [], promoRedemptions: [],
+      promoCodes: [], promoRedemptions: [], promoAttempts: [],
       proofTasks: [], proofSubmissions: [], levelClaims: [],
       notifications: [], notificationReads: [], contestAwards: [],
       supportTickets: [], luckyDraws: [],
@@ -639,7 +639,7 @@
       : Math.min(120, Math.max(8, tickerSpeed));
     ['users', 'ledger', 'referrals', 'claims', 'withdraws', 'quizQuestions',
      'adTasks', 'ytTasks', 'socialTasks', 'videoTasks', 'promoCodes',
-     'promoRedemptions', 'proofTasks', 'proofSubmissions', 'levelClaims',
+     'promoRedemptions', 'promoAttempts', 'proofTasks', 'proofSubmissions', 'levelClaims',
      'notifications', 'notificationReads', 'contestAwards',
      'supportTickets', 'luckyDraws', 'mathChallenges', 'memoryChallenges',
      'planOrders', 'pushSubscriptions', 'pushQueue',
@@ -865,7 +865,10 @@
     // v77: double ads income only for plans bought from now on;
     // existing holders are NOT eligible until they buy again
     // (flag backfilled false in the users loop below).
-    db.version = 30;
+    // v78: anti-bot -- quiz answer cooldown, one active ad
+    // session, promo guess cooldown (promoAttempts above).
+    if (!Array.isArray(db.promoAttempts)) db.promoAttempts = [];
+    db.version = 31;
     return db;
   }
 
@@ -1857,10 +1860,22 @@
     };
   }
 
+  var QUIZ_ANSWER_COOLDOWN_MS = 3000;
   function answerQuiz(db, userId, questionId, optionIndex, now) {
-    // No cooldown here: started-challenge answers are exempt (see
-    // COOLDOWN_KINDS). Unlimited quizzes (v76); cap still applies.
+    // v78 anti-bot: minimum 3 seconds between quiz answers.
+    // Unlimited quizzes (v76); cap still applies.
     var g = guardEarn(db, userId, now); if (g.error) return fail(g.error);
+    var nowMs = now || Date.now();
+    var lastQuizAt = 0;
+    db.claims.forEach(function (c) {
+      if (c.userId === userId && c.kind === 'quiz') {
+        var t = new Date(c.createdAt).getTime();
+        if (t > lastQuizAt) lastQuizAt = t;
+      }
+    });
+    if (lastQuizAt && nowMs - lastQuizAt < QUIZ_ANSWER_COOLDOWN_MS) {
+      return fail('Please wait a moment, then try again.');
+    }
 
     var q = db.quizQuestions.find(function (x) { return x.id === questionId && x.active; });
     if (!q) return fail('Question not found.');
@@ -1886,7 +1901,8 @@
     maybePayReferral(db, g.user, now);
     maybeWelcome(db, g.user, now); maybeBirthday(db, g.user, now);
     var st = quizState(db, userId, now);
-    return ok({ correct: correct, reward: reward, correctOption: q.answer,
+    // v78: never return the correct option (answer leak).
+    return ok({ correct: correct, reward: reward,
       doubleToken: quizEntry ? quizEntry.id : null,
       balance: g.user.balance, difficulty: difficulty,
       quizTier: st.quizTier, quizCorrectTotal: st.quizCorrectTotal,
@@ -1991,6 +2007,24 @@
     var base = db.settings.adDailyLimit == null ? 60 : db.settings.adDailyLimit;
     return Math.max(0, Math.floor(base) || 0);
   }
+  // v78: one active ad session per user across Watch Ads and
+  // double-reward ads, so sessions cannot run in parallel.
+  function liveAdRewardSession(db, userId, now) {
+    if (!Array.isArray(db.adRewardSessions)) return null;
+    var nowMs = now || Date.now();
+    return db.adRewardSessions.find(function (x) {
+      return x.userId === userId && !x.claimed &&
+        nowMs - new Date(x.startedAt).getTime() <= 600000;
+    }) || null;
+  }
+  function liveDoubleAdSession(db, userId, now) {
+    if (!Array.isArray(db.doubleAdSessions)) return null;
+    var nowMs = now || Date.now();
+    return db.doubleAdSessions.find(function (x) {
+      return x.userId === userId && !x.completedAt &&
+        nowMs - new Date(x.startedAt).getTime() <= 600000;
+    }) || null;
+  }
   function startAdReward(db, userId, now) {
     var g = guardEarn(db, userId, now); if (g.error) return fail(g.error);
     var today = claimsToday(db, userId, 'ad', now);
@@ -1999,20 +2033,31 @@
       return fail('Please try again tomorrow.');
     }
     if (!Array.isArray(db.adRewardSessions)) db.adRewardSessions = [];
-    // v64: starting again does NOT invalidate a live session.
-    // A retry / second tab used to kill the first session, so
-    // Claim said "session not found" (live bug 2026-12-29).
-    // Daily limit + claim cooldown still cap total rewards;
-    // only expired sessions are closed.
+    // v78: only ONE active ad session per user. Starting again
+    // returns the live session as-is (retry/second tab safe,
+    // v64 bug stays fixed) instead of opening a parallel one;
+    // a live double-reward ad blocks a Watch Ads session.
+    if (liveDoubleAdSession(db, userId, now)) {
+      return fail('Finish the current ad first, then try again.');
+    }
     db.adRewardSessions.forEach(function (x) {
       if (x.userId === userId && !x.claimed &&
           (new Date(now || Date.now()).getTime() -
            new Date(x.startedAt).getTime()) > 600000) x.claimed = true;
     });
+    var range = adRewardRange(db, g.user, now);
+    var live = liveAdRewardSession(db, userId, now);
+    if (live) {
+      var liveElapsed = Math.floor(((now || Date.now()) -
+        new Date(live.startedAt).getTime()) / 1000);
+      return ok({ sessionId: live.id,
+        seconds: Math.max(0, AD_WATCH_SECONDS - liveElapsed),
+        rewardMin: range.min, rewardMax: range.max,
+        leftToday: Math.max(0, limit - today.length) });
+    }
     var session = { id: uid('ad'), userId: userId,
       startedAt: new Date(now || Date.now()).toISOString(), claimed: false };
     db.adRewardSessions.push(session);
-    var range = adRewardRange(db, g.user, now);
     return ok({ sessionId: session.id, seconds: AD_WATCH_SECONDS,
       rewardMin: range.min, rewardMax: range.max,
       leftToday: Math.max(0, limit - today.length) });
@@ -2113,6 +2158,16 @@
     });
     var completed = sessions.filter(function (x) { return x.completedAt; });
     if (!sessionId) {
+      // v78: one active ad session across both ad kinds; a live
+      // Watch Ads session or a live double ad for another reward
+      // blocks starting this one.
+      if (liveAdRewardSession(db, userId, now)) {
+        return fail('Finish the current ad first, then try again.');
+      }
+      var otherLive = liveDoubleAdSession(db, userId, now);
+      if (otherLive && otherLive.token !== entry.id) {
+        return fail('Finish the current ad first, then try again.');
+      }
       // Start the next ad. A live uncompleted session is
       // returned as-is, so the 2 ads cannot run in parallel.
       var live = sessions.find(function (x) {
@@ -2276,12 +2331,31 @@
     return ok({ prize: prize, balance: g.user.balance, left: scratchLimit - today.length - 1 });
   }
 
+  var PROMO_MAX_WRONG = 5;
+  var PROMO_WRONG_WINDOW_MS = 600000; // 10 minutes
   function redeemPromo(db, userId, code, now) {
     var g = guardEarn(db, userId, now); if (g.error) return fail(g.error);
     var clean = String(code || '').trim().toUpperCase();
     if (!clean) return fail('Enter a promo code.');
+    // v78 anti-guess: 5 wrong codes in 10 minutes locks promo
+    // redeeming until the window passes.
+    if (!Array.isArray(db.promoAttempts)) db.promoAttempts = [];
+    var nowMs = now || Date.now();
+    db.promoAttempts = db.promoAttempts.filter(function (a) {
+      return nowMs - new Date(a.createdAt).getTime() < PROMO_WRONG_WINDOW_MS;
+    });
+    var wrongRecent = db.promoAttempts.filter(function (a) {
+      return a.userId === userId;
+    }).length;
+    if (wrongRecent >= PROMO_MAX_WRONG) {
+      return fail('Too many wrong promo codes. Please try again later.');
+    }
     var promo = db.promoCodes.find(function (p) { return p.code === clean; });
-    if (!promo || !promo.active) return fail('The promo code is not valid or is inactive.');
+    if (!promo || !promo.active) {
+      db.promoAttempts.push({ id: uid('promoatt'), userId: userId,
+        createdAt: new Date(nowMs).toISOString() });
+      return fail('The promo code is not valid or is inactive.');
+    }
     if (promo.expiresAt && promo.expiresAt < dhakaDate(now)) return fail('This promo code has expired.');
     if (db.promoRedemptions.some(function (r) { return r.promoId === promo.id && r.userId === userId; })) {
       return fail('You have already used this promo code.');
@@ -2295,6 +2369,9 @@
       createdAt: new Date(now || Date.now()).toISOString()
     });
     addLedger(db, g.user, 'promo', amount, 'Promo code — ' + clean, now);
+    db.promoAttempts = db.promoAttempts.filter(function (a) {
+      return a.userId !== userId;
+    });
     return ok({ amount: amount, balance: g.user.balance });
   }
 
@@ -4554,7 +4631,7 @@
   }
 
   function validateDb(db) {
-    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12 || db.version === 13 || db.version === 14 || db.version === 15 || db.version === 16 || db.version === 17 || db.version === 18 || db.version === 19 || db.version === 20 || db.version === 21 || db.version === 22 || db.version === 23 || db.version === 24 || db.version === 25 || db.version === 26 || db.version === 27 || db.version === 28 || db.version === 29 || db.version === 30) &&
+    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12 || db.version === 13 || db.version === 14 || db.version === 15 || db.version === 16 || db.version === 17 || db.version === 18 || db.version === 19 || db.version === 20 || db.version === 21 || db.version === 22 || db.version === 23 || db.version === 24 || db.version === 25 || db.version === 26 || db.version === 27 || db.version === 28 || db.version === 29 || db.version === 30 || db.version === 31) &&
       Array.isArray(db.users) && Array.isArray(db.ledger) &&
       db.settings && Array.isArray(db.quizQuestions) && Array.isArray(db.adTasks) &&
       Array.isArray(db.ytTasks) && Array.isArray(db.withdraws) && Array.isArray(db.claims));
