@@ -2187,12 +2187,18 @@
       return fail('Please try again tomorrow.');
     }
     if (!Array.isArray(db.adRewardSessions)) db.adRewardSessions = [];
-    // v78: only ONE active ad session per user. Starting again
-    // returns the live session as-is (retry/second tab safe,
-    // v64 bug stays fixed) instead of opening a parallel one;
-    // a live double-reward ad blocks a Watch Ads session.
-    if (liveDoubleAdSession(db, userId, now)) {
-      return fail('Finish the current ad first, then try again.');
+    // v78/v81: only ONE active ad session per user. Starting
+    // again returns the live session as-is (retry/second tab
+    // safe, v64 bug stays fixed) instead of opening a parallel
+    // one. v81: starting Watch Ads abandons any unclaimed
+    // double-reward ad session instead of blocking the user
+    // (screenshot: quiz double stuck behind a Watch Ads
+    // session and vice versa). Abandoned sessions are removed
+    // so they can never be claimed later.
+    if (Array.isArray(db.doubleAdSessions)) {
+      db.doubleAdSessions = db.doubleAdSessions.filter(function (x) {
+        return !(x.userId === userId && !x.completedAt);
+      });
     }
     db.adRewardSessions.forEach(function (x) {
       if (x.userId === userId && !x.claimed &&
@@ -2312,16 +2318,21 @@
     });
     var completed = sessions.filter(function (x) { return x.completedAt; });
     if (!sessionId) {
-      // v78: one active ad session across both ad kinds; a live
-      // Watch Ads session or a live double ad for another reward
-      // blocks starting this one.
-      if (liveAdRewardSession(db, userId, now)) {
-        return fail('Finish the current ad first, then try again.');
+      // v78/v81: one active ad session across both ad kinds.
+      // v81: starting a double ad abandons any unclaimed Watch
+      // Ads session and any live double ad for another reward
+      // instead of blocking (user never stuck). Removed
+      // sessions can never be claimed later; completed double
+      // steps for this reward are kept.
+      if (Array.isArray(db.adRewardSessions)) {
+        db.adRewardSessions = db.adRewardSessions.filter(function (x) {
+          return !(x.userId === userId && !x.claimed);
+        });
       }
-      var otherLive = liveDoubleAdSession(db, userId, now);
-      if (otherLive && otherLive.token !== entry.id) {
-        return fail('Finish the current ad first, then try again.');
-      }
+      db.doubleAdSessions = db.doubleAdSessions.filter(function (x) {
+        return !(x.userId === userId && !x.completedAt &&
+          x.token !== entry.id);
+      });
       // Start the next ad. A live uncompleted session is
       // returned as-is, so the 2 ads cannot run in parallel.
       var live = sessions.find(function (x) {

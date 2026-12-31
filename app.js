@@ -1760,9 +1760,11 @@
      Ads show ONLY inside Earn -> Watch Ads, and only after
      the user taps Watch ad. No ads on Home, Wallet, Refer,
      Profile, admin, login or the Telegram gate. Each unit
-     runs in its own sandboxed iframe (srcdoc, no
-     allow-same-origin) so atOptions cannot
-     collide; slots lazy-load and reserve height. */
+     runs in its own iframe (srcdoc) so atOptions cannot
+     collide; slots lazy-load and reserve height.
+     v81: no sandbox attribute — Adsterra does not load
+     in an opaque-origin sandboxed iframe (blank ad area
+     in user screenshots after v80). */
   var AD_UNITS = {
     native: { kind: 'native', id: '6c26f52a23a4c12977a1840637134ea5',
       src: 'https://bicea.org/21/6c26f52a23a4c12977a1840637134ea5', h: 250 },
@@ -1804,10 +1806,7 @@
       f.title = 'Advertisement';
       f.loading = 'lazy';
       f.setAttribute('scrolling', 'no');
-      // v80: sandboxed (no allow-same-origin) so the ad
-      // script cannot read the login session/localStorage.
-      f.setAttribute('sandbox',
-        'allow-scripts allow-popups allow-popups-to-escape-sandbox');
+      // v81: sandbox removed (see above) so Adsterra loads.
       f.style.height = u.h + 'px';
       if (u.w) f.style.width = 'min(100%,' + u.w + 'px)';
       f.srcdoc = adFrameDoc(u);
