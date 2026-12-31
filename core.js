@@ -543,7 +543,7 @@
 
   function createDb() {
     return {
-      version: 29, settings: defaultSettings(), users: [], ledger: [],
+      version: 30, settings: defaultSettings(), users: [], ledger: [],
       referrals: [], claims: [], withdraws: [],
       quizQuestions: SEED_QUIZ.map(function (q, i) {
         return { id: 'quiz_' + (i + 1), question: q.question, options: q.options.slice(),
@@ -655,6 +655,7 @@
       if (u.lastCheckinDate === undefined) u.lastCheckinDate = null;
       if (!u.plan) u.plan = 'free';
       if (u.planExpiresAt === undefined) u.planExpiresAt = null;
+      if (u.doubleAdsEligible === undefined) u.doubleAdsEligible = false;
       if (u.dailyCapOverride === undefined) u.dailyCapOverride = null;
       if (u.signupIpHash === undefined) u.signupIpHash = null;
       if (u.signupDeviceHash === undefined) u.signupDeviceHash = null;
@@ -861,7 +862,10 @@
     if (oldVersion < 28) db.settings.dailyEarningCap = 50;
     // v76: unlimited quizzes; quizDaily*/quizWrongLimit settings
     // are dormant and no longer enforced.
-    db.version = 29;
+    // v77: double ads income only for plans bought from now on;
+    // existing holders are NOT eligible until they buy again
+    // (flag backfilled false in the users loop below).
+    db.version = 30;
     return db;
   }
 
@@ -1630,7 +1634,7 @@
       telegramJoined: false, telegramJoinedAt: null, banned: false,
       balance: 0, totalEarned: 0, totalWithdrawn: 0,
       level: 1, checkinStreak: 0, lastCheckinDate: null,
-      plan: 'free', planExpiresAt: null, dailyCapOverride: null,
+      plan: 'free', planExpiresAt: null, doubleAdsEligible: false, dailyCapOverride: null,
       dateOfBirth: null, birthdayLastGrantedYear: null, welcomeGrantedAt: null,
       referralBalance: 0, telegramBonusGrantedAt: null,
       telegramBonusAmount: 0, refPlanBonusPaidAt: null,
@@ -1974,9 +1978,12 @@
     var hi = round2(db.settings.adRewardMax == null ? 2 : db.settings.adRewardMax);
     if (!(lo > 0)) lo = 1;
     if (!(hi >= lo)) hi = lo;
-    // v74: active plan holders earn double ads income
-    // (free/expired 1-2, plan 2-4 with default settings).
-    if (user && activePlan(db, user, now)) { lo = round2(lo * 2); hi = round2(hi * 2); }
+    // v77: double ads income (2-4) only for plans bought from
+    // v77 on; existing holders stay 1-2 until they buy again.
+    // Free/expired always 1-2.
+    if (user && user.doubleAdsEligible && activePlan(db, user, now)) {
+      lo = round2(lo * 2); hi = round2(hi * 2);
+    }
     return { min: lo, max: hi };
   }
   function adDailyLimitFor(db, user, now) {
@@ -2981,6 +2988,9 @@
       ? new Date(user.planExpiresAt).getTime() : nowMs;
     user.plan = planId;
     user.planExpiresAt = new Date(base + days * 86400000).toISOString();
+    // v77: buying/renewing (incl. admin grant) from now on
+    // makes the holder eligible for double ads income.
+    user.doubleAdsEligible = true;
     return { plan: planId, planName: def.name, expiresAt: user.planExpiresAt };
   }
   function requestPlan(db, userId, input, now) {
@@ -3079,7 +3089,7 @@
     if (!user) return fail('User not found.');
     var clean = String(planId || '').toLowerCase();
     if (clean === 'free' || clean === '') {
-      user.plan = 'free'; user.planExpiresAt = null;
+      user.plan = 'free'; user.planExpiresAt = null; user.doubleAdsEligible = false;
       return ok({ user: user, plan: 'free', expiresAt: null });
     }
     var def = planDef(clean);
@@ -4544,7 +4554,7 @@
   }
 
   function validateDb(db) {
-    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12 || db.version === 13 || db.version === 14 || db.version === 15 || db.version === 16 || db.version === 17 || db.version === 18 || db.version === 19 || db.version === 20 || db.version === 21 || db.version === 22 || db.version === 23 || db.version === 24 || db.version === 25 || db.version === 26 || db.version === 27 || db.version === 28 || db.version === 29) &&
+    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12 || db.version === 13 || db.version === 14 || db.version === 15 || db.version === 16 || db.version === 17 || db.version === 18 || db.version === 19 || db.version === 20 || db.version === 21 || db.version === 22 || db.version === 23 || db.version === 24 || db.version === 25 || db.version === 26 || db.version === 27 || db.version === 28 || db.version === 29 || db.version === 30) &&
       Array.isArray(db.users) && Array.isArray(db.ledger) &&
       db.settings && Array.isArray(db.quizQuestions) && Array.isArray(db.adTasks) &&
       Array.isArray(db.ytTasks) && Array.isArray(db.withdraws) && Array.isArray(db.claims));

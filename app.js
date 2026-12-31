@@ -319,6 +319,7 @@
       totalWithdrawn: u.totalWithdrawn, isAdmin: !!u.isAdmin, createdAt: u.createdAt,
       level: u.level || 1, checkinStreak: u.checkinStreak || 0,
       plan: u.plan || 'free', planExpiresAt: u.planExpiresAt || null,
+      doubleAdsEligible: !!u.doubleAdsEligible,
       dailyCapOverride: u.dailyCapOverride == null ? null : u.dailyCapOverride,
       telegramVerifyCode: u.telegramVerifyCode || '',
       dateOfBirth: u.dateOfBirth || null
@@ -2140,9 +2141,13 @@
   }
 
 
+  function doubleAdsEligible() {
+    // v77: double only for plans bought from v77 on.
+    return !!(currentPlan() && S.user && S.user.doubleAdsEligible);
+  }
   function adRewardText() {
     var s = S.settings;
-    var mult = currentPlan() ? 2 : 1;
+    var mult = doubleAdsEligible() ? 2 : 1;
     return money((s.adRewardMin == null ? 1 : s.adRewardMin) * mult) + '–' +
       money((s.adRewardMax == null ? 2 : s.adRewardMax) * mult);
   }
@@ -2150,7 +2155,7 @@
     var s = S.settings;
     var limit = Math.max(0, Math.floor(s.adDailyLimit == null ? 60 : s.adDailyLimit) || 0);
     var left = Math.max(0, limit - claimsToday('ad').length);
-    var rMult = currentPlan() ? 2 : 1;
+    var rMult = doubleAdsEligible() ? 2 : 1;
     var rMin = (s.adRewardMin == null ? 1 : s.adRewardMin) * rMult;
     var rMax = (s.adRewardMax == null ? 2 : s.adRewardMax) * rMult;
     var html = '<div class="card task-card-head" style="padding-right:44px">' +
