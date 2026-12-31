@@ -1156,8 +1156,27 @@
   // is spent first and the split is recorded. An expired
   // plan counts as no plan (no benefits) until re-bought.
   var REFERRAL_WITHDRAW_MIN = 200;
+  // v71: message no longer names 200 (a 100 TK attempt read
+  // wrong); any package unlocks withdraw.
   var PACKAGE_REQUIRED_ERROR =
-    '২০০ টাকা withdraw করতে হলে একটা package কিনতে হবে';
+    'Withdraw করতে হলে যেকোনো একটা package কিনতে হবে';
+  // v71: payment-method minimums -- bKash/Nagad 50 TK,
+  // mobile recharge 20 TK.
+  var WITHDRAW_METHOD_MIN = { bKash: 50, Nagad: 50, recharge: 20 };
+  function withdrawMethodMin(method) {
+    return WITHDRAW_METHOD_MIN[method] || null;
+  }
+  function withdrawMethodMinError(method, amount) {
+    var min = withdrawMethodMin(method);
+    if (min == null || !(Number(amount) < min)) return null;
+    if (method === 'bKash') {
+      return 'বিকাশে withdraw করতে হলে সর্বনিম্ন ৫০ টাকা লাগবে';
+    }
+    if (method === 'Nagad') {
+      return 'নগদে withdraw করতে হলে সর্বনিম্ন ৫০ টাকা লাগবে';
+    }
+    return 'মোবাইল রিচার্জে withdraw করতে হলে সর্বনিম্ন ২০ টাকা লাগবে';
+  }
   // v39 wait: withdraw (referral money too) opens 4 days after
   // registration and, for users who already existed at the v39
   // update, 4 days after it (settings.withdrawUnlockAt);
@@ -2845,6 +2864,10 @@
     if (wdLimits.withdrawPlan === 'free') {
       return fail(PACKAGE_REQUIRED_ERROR);
     }
+    // v71: method minimum (bKash/Nagad 50, recharge 20),
+    // checked after the package gate.
+    var methodMinError = withdrawMethodMinError(method, amount);
+    if (methodMinError) return fail(methodMinError);
     if (wdLimits.withdrawLocked) {
       return fail('Withdraw will open on ' +
         String(wdLimits.withdrawUnlockAt).slice(0, 10) +
@@ -4556,6 +4579,9 @@
     PLAN_LOCK_ERROR: PLAN_LOCK_ERROR,
     REFERRAL_WITHDRAW_MIN: REFERRAL_WITHDRAW_MIN,
     PACKAGE_REQUIRED_ERROR: PACKAGE_REQUIRED_ERROR,
+    WITHDRAW_METHOD_MIN: WITHDRAW_METHOD_MIN,
+    withdrawMethodMin: withdrawMethodMin,
+    withdrawMethodMinError: withdrawMethodMinError,
     PLANS: PLANS, planDef: planDef, activePlan: activePlan, planInfo: planInfo,
     planPaymentNumbers: planPaymentNumbers, userPlanId: userPlanId,
     planLimitMultiplier: planLimitMultiplier,

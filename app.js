@@ -3098,7 +3098,9 @@
       '<p class="small" style="margin:8px 0 0"><b>Unlimited referrals</b> — refer as many people as you want, with a plan or without a plan. Referral bonus and commission always work. ' +
       'When your referred friend buys a plan for the first time, you also get <b>' +
       money(s.refPlanBonus == null ? 30 : s.refPlanBonus) +
-      ' referral plan bonus</b>. Referral withdraw minimum is ' + money(200) + ' and a package is required to withdraw.</p>' +
+      ' referral plan bonus</b>. Referral withdraw minimum is ' + money(200) + ' and a package is required to withdraw. ' +
+      'bKash/Nagad minimum is ' + money(50) +
+      ', mobile recharge minimum is ' + money(20) + '.</p>' +
       '<hr class="sep"><p style="margin:0">On top of that, you will earn <b>' +
       (s.referralCommissionPercent == null ? 5 : s.referralCommissionPercent) +
       '% commission</b> on every earning of a friend you referred.<br>Total commission earned so far <b>' +
@@ -5835,6 +5837,14 @@
       });
     } else if (kind === 'withdraw') {
       var wInput = { method: get('method'), operator: get('operator'), number: get('number'), amount: Number(get('amount')) };
+      // v71: package gate first, then method minimum
+      // (bKash/Nagad 50 TK, recharge 20 TK). Server re-checks.
+      if (S && S.packageRequiredForWithdraw) {
+        done(); toast(C.PACKAGE_REQUIRED_ERROR); return;
+      }
+      var wMethodError = C.withdrawMethodMinError
+        ? C.withdrawMethodMinError(wInput.method, wInput.amount) : null;
+      if (wMethodError) { done(); toast(wMethodError); return; }
       if (SUPABASE_MODE) {
         sbRpc('bd_request_withdraw', { p_method: wInput.method, p_number: wInput.number, p_amount: wInput.amount, p_operator: wInput.method === 'recharge' ? wInput.operator : null })
           .then(function () { done(); toast('Withdraw request sent.'); refreshAndRender(); })
