@@ -489,7 +489,7 @@
       mathReward: 0.5, mathDailyLimit: 10,
       hourlyBonus: 0.5, hourlyDailyLimit: 8,
       memoryReward: 1, memoryDailyLimit: 3,
-      firstWithdrawMin: 20, firstWithdrawMax: 20, minWithdraw: 20,
+      firstWithdrawMin: 20, firstWithdrawMax: 20, minWithdraw: 200, // v69 referral minimum
       requirePlanAfterFirstWithdraw: false, // v59: free earning
       planPlusPrice: 300, planProPrice: 500,
       planPremiumPrice: 1000, planUltraPrice: 2000,
@@ -626,6 +626,7 @@
     // v59: task earning is free for everyone; the old plan-lock
     // setting is kept only for stored-data compatibility.
     db.settings.requirePlanAfterFirstWithdraw = false;
+    db.settings.minWithdraw = 200; // v69: referral withdraw minimum
     db.settings.otpEnabled = db.settings.otpEnabled === true ||
       db.settings.otpEnabled === 1 || db.settings.otpEnabled === '1' ||
       db.settings.otpEnabled === 'true';
@@ -882,7 +883,7 @@
     search: 1, puzzle: 1, poll: 1, refplan: 1, telegram: 1, double: 1
   };
   // Referral-money bucket (v35): these credits form the separate
-  // referral balance that can be withdrawn without a plan.
+  // referral balance (spent first on a plan withdraw).
   var REFERRAL_TYPES = { referral: 1, commission: 1, commission2: 1, refplan: 1 };
   // Referrer earns a % of these. NOT referral bonus / commission itself
   // (no recursion) / level bonus / admin adjust / withdraw refund /
@@ -1134,14 +1135,16 @@
         .slice().reverse()
     };
   }
-  // Withdraw limits for this user right now. Minimum is
-  // settings.minWithdraw (default 20) for everyone. Maximum
-  // follows the active plan withdrawMax* settings (Plus 150,
-  // Pro 300, Premium 800, Ultra 1800, Pro Ultra 3600, Pro Ultra
-  // XD 8500 -- separate from the daily earning cap since v39).
-  // Without a plan only the referral balance can be withdrawn,
-  // so the maximum is that balance. Referral money is always
-  // used first; the split is recorded on the withdraw request.
+  // v69: referral withdraw minimum is 200 TK and a package
+  // (active plan) is required to withdraw at all -- this
+  // replaces the v59 plan-less referral 20-100 TK withdraw.
+  // Plan holders withdraw exactly the plan amount (500+),
+  // which already satisfies the 200 minimum; referral money
+  // is spent first and the split is recorded. An expired
+  // plan counts as no plan (no benefits) until re-bought.
+  var REFERRAL_WITHDRAW_MIN = 200;
+  var PACKAGE_REQUIRED_ERROR =
+    '২০০ টাকা withdraw করতে হলে একটা package কিনতে হবে';
   // v39 wait: withdraw (referral money too) opens 4 days after
   // registration and, for users who already existed at the v39
   // update, 4 days after it (settings.withdrawUnlockAt);
@@ -1190,11 +1193,7 @@
         (w.status === 'paid' || w.status === 'pending');
     });
   }
-  // v59: without a plan, referral money withdraws from 20 TK,
-  // at most 100 TK, once per Dhaka day. Counted = pending or
-  // paid (any withdraw, plan ones included); rejected never
-  // counts, so a same-day retry after rejection is allowed.
-  // Work balance needs an active plan (exact plan amount).
+  // Counted withdraws = pending or paid; rejected never counts.
   function countedWithdraws(db, userId) {
     return db.withdraws.filter(function (w) {
       return w.userId === userId &&
@@ -1205,8 +1204,6 @@
     var user = userId ? findUser(db, userId) : null;
     var plan = user ? activePlan(db, user, now) : null;
     var split = balanceSplit(db, userId);
-    var min = round2(db.settings.minWithdraw == null
-      ? 20 : db.settings.minWithdraw);
     var def = plan ? planDef(plan.id) : null;
     var planMax = def ? round2(db.settings[def.withdrawMaxKey]) : 0;
     if (def && !(planMax > 0)) planMax = def.withdrawMaxDefault;
@@ -1216,16 +1213,18 @@
     var todayUsed = counted.some(function (w) {
       return dhakaDate(w.createdAt) === todayDhaka;
     });
-    // v59 free referral range: 20-100 TK, once per Dhaka day.
-    var freeMin = 20;
-    var freeMax = todayUsed ? 0
-      : Math.min(100, split.referralBalance);
-    var max = plan ? planMax : freeMax;
+    // v69: no active plan (never bought or expired) = no
+    // withdraw at all; minimum shown is the 200 TK referral
+    // minimum, maximum 0 until a package is bought.
+    var max = plan ? planMax : 0;
     var unlockMs = withdrawUnlockMs(db, user);
     // v46: with an active plan the withdraw amount is EXACTLY
     // the plan amount (Plus 150 ... XD 8500), not 1 TK more
     // or less.
-    return { minWithdrawForUser: plan ? planMax : freeMin,
+    return { minWithdrawForUser: plan ? planMax
+        : REFERRAL_WITHDRAW_MIN,
+      referralWithdrawMin: REFERRAL_WITHDRAW_MIN,
+      packageRequiredForWithdraw: !plan,
       maxWithdrawForUser: max,
       exactWithdrawAmount: plan ? planMax : null,
       withdrawUnlockAt: unlockMs
@@ -1684,11 +1683,10 @@
   }
 
   // v59: everyone can earn from tasks free, plan or no plan.
-  // A plan is needed only to withdraw work balance (exact plan
-  // amount); referral money withdraws without a plan from
-  // 20 TK, at most 100 TK, once per Dhaka day. The old
-  // requirePlanAfterFirstWithdraw key is kept for compatibility
-  // and no longer locks anything.
+  // v69: withdrawing (referral money included, minimum
+  // 200 TK) needs an active package/plan, exact plan amount.
+  // The old requirePlanAfterFirstWithdraw key is kept for
+  // compatibility and no longer locks earning.
   function hasPaidWithdraw(db, userId) {
     return (db.withdraws || []).some(function (w) {
       return w.userId === userId && w.status === 'paid';
@@ -1697,8 +1695,7 @@
   function planRequiredLock(db, userId, now) {
     return false; // v59: free earning, no plan lock
   }
-  var PLAN_LOCK_ERROR =
-    'Buy any plan to withdraw work earnings.';
+  var PLAN_LOCK_ERROR = PACKAGE_REQUIRED_ERROR;
 
   function guardEarn(db, userId, now) {
     var user = findUser(db, userId);
@@ -2827,12 +2824,14 @@
     }
     var amount = round2(input.amount);
     if (!(amount > 0)) return fail('Enter a valid amount.');
-    // Minimum 20 (settings.minWithdraw). Maximum follows the
-    // plan; without a plan only referral money can be taken.
-    // v39: withdraw opens 4 days after registration / the v39
-    // update (whichever is later), referral money included.
-    // One pending request at a time.
+    // v69: without an active plan (never bought or expired)
+    // no withdraw at all -- referral minimum is 200 TK and a
+    // package is required. Exact message, shown on submit.
+    // v39 wait and one-pending rules still apply with a plan.
     var wdLimits = withdrawMinFor(db, userId, now);
+    if (wdLimits.withdrawPlan === 'free') {
+      return fail(PACKAGE_REQUIRED_ERROR);
+    }
     if (wdLimits.withdrawLocked) {
       return fail('Withdraw will open on ' +
         String(wdLimits.withdrawUnlockAt).slice(0, 10) +
@@ -2842,23 +2841,6 @@
         amount !== wdLimits.exactWithdrawAmount) {
       return fail('Withdraw amount must be exactly ' +
         wdLimits.exactWithdrawAmount + ' TK for your plan.');
-    }
-    // v59 free referral withdraw: 20-100 TK, once per Dhaka
-    // day, referral balance only. Work balance needs a plan.
-    if (wdLimits.withdrawPlan === 'free') {
-      if (wdLimits.withdrawTodayUsed) {
-        return fail('You already made a withdraw request today. Referral withdraw is once per day.');
-      }
-      if (amount < wdLimits.minWithdrawForUser) {
-        return fail('Minimum referral withdraw is 20 TK.');
-      }
-      if (amount > 100) {
-        return fail('Maximum referral withdraw is 100 TK per day.');
-      }
-      if (amount > wdLimits.referralBalance) {
-        return fail('Without a plan you can withdraw only your referral balance (' +
-          wdLimits.referralBalance + ' TK). Buy a plan to withdraw work earnings.');
-      }
     }
     if (amount < wdLimits.minWithdrawForUser) {
       return fail('The minimum withdrawal amount is ' +
@@ -2893,7 +2875,7 @@
     // v43: one withdraw request ends the active plan at once
     // (validity is 1 month, but a withdraw finishes it early).
     // A rejected withdraw does NOT restore the plan.
-    // Referral-only withdraw without a plan is unaffected.
+    // (No-plan withdraw is blocked above since v69.)
     var planEnded = false;
     if (activePlan(db, user, now)) {
       user.planExpiresAt = new Date((now || Date.now()) - 1000).toISOString();
@@ -3215,7 +3197,8 @@
         if (k === 'tickerSpeed' && (v < 8 || v > 120)) {
           return fail('Ticker speed must be between 8 and 120 seconds.');
         }
-        clean[k] = /Limit|Target|Days|Seconds|Referrals|Attempts|^quizDaily|^welcomeDays$|^tickerSpeed$/.test(k) ? Math.floor(v) : round2(v);
+        clean[k] = k === 'minWithdraw' ? REFERRAL_WITHDRAW_MIN
+          : /Limit|Target|Days|Seconds|Referrals|Attempts|^quizDaily|^welcomeDays$|^tickerSpeed$/.test(k) ? Math.floor(v) : round2(v);
       }
     }
     if (patch.telegramUrl !== undefined) {
@@ -4558,6 +4541,8 @@
     maybeTelegramBonus: maybeTelegramBonus,
     maybeRefPlanBonus: maybeRefPlanBonus, REFERRAL_TYPES: REFERRAL_TYPES,
     PLAN_LOCK_ERROR: PLAN_LOCK_ERROR,
+    REFERRAL_WITHDRAW_MIN: REFERRAL_WITHDRAW_MIN,
+    PACKAGE_REQUIRED_ERROR: PACKAGE_REQUIRED_ERROR,
     PLANS: PLANS, planDef: planDef, activePlan: activePlan, planInfo: planInfo,
     planPaymentNumbers: planPaymentNumbers, userPlanId: userPlanId,
     planLimitMultiplier: planLimitMultiplier,

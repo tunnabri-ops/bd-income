@@ -381,6 +381,9 @@
       withdrawLocked: me ? C.withdrawMinFor(db, me.id).withdrawLocked : false,
       hasWithdrawnBefore: me ? C.withdrawMinFor(db, me.id).hasWithdrawnBefore : false,
       referralWithdrawUsed: me ? C.withdrawMinFor(db, me.id).referralWithdrawUsed : false,
+      referralWithdrawMin: 200,
+      packageRequiredForWithdraw: me
+        ? C.withdrawMinFor(db, me.id).packageRequiredForWithdraw : false,
       withdrawTodayUsed: me ? C.withdrawMinFor(db, me.id).withdrawTodayUsed : false,
       referralBalance: me ? C.balanceSplit(db, me.id).referralBalance : 0,
       workBalance: me ? C.balanceSplit(db, me.id).workBalance : 0,
@@ -592,6 +595,7 @@
       commissionTotal: 0, commission2Total: 0, tickets: [], luckyDraw: null,
       minWithdrawForUser: null, maxWithdrawForUser: null, hasWithdrawnBefore: false, planInfo: null,
       withdrawUnlockAt: null, withdrawLocked: false, referralWithdrawUsed: false, withdrawTodayUsed: false,
+      referralWithdrawMin: 200, packageRequiredForWithdraw: false,
       referralBalance: 0, workBalance: 0,
       planRequiredLock: false,
       effectiveDailyLimits: null, earnedToday: 0, dailyEarningCap: 0,
@@ -610,9 +614,9 @@
       if (state.settings[k] === undefined) state.settings[k] = defaults[k];
     });
     if (state.user && state.user.level === undefined) state.user.level = 1;
-    // v35 fallbacks for an older server: min 20 for everyone,
-    // maximum by plan (free = referral balance only), earning
-    // locked without an active plan.
+    // v69 fallbacks for an older server: referral withdraw
+    // minimum 200 TK and a package (active plan) is required
+    // to withdraw; expired plan = free, no benefits.
     if (state.user) {
       if (state.referralBalance === undefined ||
           state.referralBalance === null) {
@@ -622,33 +626,32 @@
         state.workBalance = C.round2((state.user.balance || 0) -
           (state.referralBalance || 0));
       }
+      var planCaps = { plus: ['withdrawMaxPlus', 500],
+        pro: ['withdrawMaxPro', 900], premium: ['withdrawMaxPremium', 1900],
+        ultra: ['withdrawMaxUltra', 3800],
+        proultra: ['withdrawMaxProUltra', 9500],
+        proultraxd: ['withdrawMaxProUltraXd', 8500] };
+      var capDef = planCaps[state.user.plan];
+      var planActive = !!(capDef && state.user.planExpiresAt &&
+        new Date(state.user.planExpiresAt) > new Date());
+      var planAmount = planActive
+        ? (Number(state.settings[capDef[0]]) > 0
+            ? Number(state.settings[capDef[0]]) : capDef[1]) : 0;
       if (state.minWithdrawForUser == null) {
-        state.minWithdrawForUser = state.settings.minWithdraw == null
-          ? 20 : state.settings.minWithdraw;
+        state.minWithdrawForUser = planActive ? planAmount : 200;
       }
       if (state.maxWithdrawForUser === undefined ||
           state.maxWithdrawForUser === null) {
-        var planCaps = { plus: ['withdrawMaxPlus', 150],
-          pro: ['withdrawMaxPro', 300], premium: ['withdrawMaxPremium', 800],
-          ultra: ['withdrawMaxUltra', 1800],
-          proultra: ['withdrawMaxProUltra', 3600],
-          proultraxd: ['withdrawMaxProUltraXd', 8500] };
-        var capDef = planCaps[state.user.plan];
-        var planActive = capDef && state.user.planExpiresAt &&
-          new Date(state.user.planExpiresAt) > new Date();
-        state.maxWithdrawForUser = planActive
-          ? (Number(state.settings[capDef[0]]) > 0
-              ? Number(state.settings[capDef[0]]) : capDef[1])
-          : (state.referralBalance || 0);
+        state.maxWithdrawForUser = planAmount;
       }
       if (state.exactWithdrawAmount === undefined) {
-        var planCaps2 = { plus: 150, pro: 300, premium: 600,
-          ultra: 1200, proultra: 1500, proultraxd: 3500 };
-        var exactActive = planCaps2[state.user.plan] &&
-          state.user.planExpiresAt &&
-          new Date(state.user.planExpiresAt) > new Date();
-        state.exactWithdrawAmount = exactActive
-          ? state.maxWithdrawForUser : null;
+        state.exactWithdrawAmount = planActive ? planAmount : null;
+      }
+      if (state.referralWithdrawMin == null) {
+        state.referralWithdrawMin = 200;
+      }
+      if (state.packageRequiredForWithdraw === undefined) {
+        state.packageRequiredForWithdraw = !planActive;
       }
       if (state.withdrawUnlockAt === undefined) {
         var waitDays = state.settings.withdrawWaitDays == null
@@ -1490,7 +1493,11 @@
   }
   function currentPlan() {
     var info = S.planInfo;
-    if (info && info.plan && info.plan !== 'free') return info;
+    // v69: expired plan = no benefits, even if state is stale.
+    if (info && info.plan && info.plan !== 'free' &&
+        (!info.expiresAt || new Date(info.expiresAt) > new Date())) {
+      return info;
+    }
     var u = S.user;
     if (u && u.plan && u.plan !== 'free' && u.planExpiresAt &&
         new Date(u.planExpiresAt) > new Date()) {
@@ -1628,7 +1635,7 @@
       '<b>' + plural(quizDailyLimitForPlan('free'), 'quiz') +
       '</b> a day • daily task limits <b>x1</b><br>' +
       'Daily limit: <b>Unlimited</b><br>' +
-      'Earn free. Buy a plan to withdraw work earnings.</p>' +
+      'Earn free. Buy a plan to withdraw.</p>' +
       '<button class="btn plain block" disabled>' +
       (!cur ? 'Current plan: Free' : 'Free plan') + '</button></div>';
     html += PLAN_DEFS.filter(function(d){return d.id!=='proultraxd';}).map(function (d) {
@@ -3091,7 +3098,7 @@
       '<p class="small" style="margin:8px 0 0"><b>Unlimited referrals</b> — refer as many people as you want, with a plan or without a plan. Referral bonus and commission always work. ' +
       'When your referred friend buys a plan for the first time, you also get <b>' +
       money(s.refPlanBonus == null ? 30 : s.refPlanBonus) +
-      ' referral plan bonus</b>. Referral money can be withdrawn without a plan (minimum ' + money(20) + ', maximum ' + money(100) + ', once per day).</p>' +
+      ' referral plan bonus</b>. Referral withdraw minimum is ' + money(200) + ' and a package is required to withdraw.</p>' +
       '<hr class="sep"><p style="margin:0">On top of that, you will earn <b>' +
       (s.referralCommissionPercent == null ? 5 : s.referralCommissionPercent) +
       '% commission</b> on every earning of a friend you referred.<br>Total commission earned so far <b>' +
@@ -4035,7 +4042,7 @@
       numField('refPlanBonus', 'Referral plan bonus (৳) — referred user first plan buy', s.refPlanBonus == null ? 30 : s.refPlanBonus) +
       numField('telegramBonusMin', 'Telegram join bonus minimum (৳)', s.telegramBonusMin == null ? 7 : s.telegramBonusMin, '1') +
       numField('telegramBonusMax', 'Telegram join bonus maximum (৳)', s.telegramBonusMax == null ? 10 : s.telegramBonusMax, '1') +
-      numField('minWithdraw', 'Minimum withdraw (৳)', s.minWithdraw) +
+      numField('minWithdraw', 'Referral withdraw minimum — package required (৳)', s.minWithdraw == null ? 200 : s.minWithdraw) +
       numField('quizReward', 'Quiz per correct answer (৳)', s.quizReward) +
       numField('quizDailyFree', 'Daily quizzes — Free plan', s.quizDailyFree == null ? 10 : s.quizDailyFree, '1') +
       numField('quizDailyPlus', 'Daily quizzes — Plus plan', s.quizDailyPlus == null ? 15 : s.quizDailyPlus, '1') +
