@@ -543,7 +543,7 @@
 
   function createDb() {
     return {
-      version: 28, settings: defaultSettings(), users: [], ledger: [],
+      version: 29, settings: defaultSettings(), users: [], ledger: [],
       referrals: [], claims: [], withdraws: [],
       quizQuestions: SEED_QUIZ.map(function (q, i) {
         return { id: 'quiz_' + (i + 1), question: q.question, options: q.options.slice(),
@@ -859,7 +859,9 @@
     }
     // v75: Free daily limit 20 -> 50 (expired plan = Free 50).
     if (oldVersion < 28) db.settings.dailyEarningCap = 50;
-    db.version = 28;
+    // v76: unlimited quizzes; quizDaily*/quizWrongLimit settings
+    // are dormant and no longer enforced.
+    db.version = 29;
     return db;
   }
 
@@ -1798,15 +1800,10 @@
     proultra: 'quizDailyProUltra', proultraxd: 'quizDailyProUltraXd' };
   var QUIZ_DAILY_DEFAULTS = { free: 10, plus: 15, pro: 20, premium: 25,
     ultra: 30, proultra: 35, proultraxd: 40 };
-  // Daily quiz questions for this user, by active plan (expired = free).
-  function quizDailyLimitForUser(db, userId, now) {
-    var user = userId ? findUser(db, userId) : null;
-    var plan = user ? activePlan(db, user, now) : null;
-    var planId = plan ? plan.id : 'free';
-    var v = Math.floor(Number(db.settings[QUIZ_DAILY_KEYS[planId]]));
-    if (isNaN(v)) return QUIZ_DAILY_DEFAULTS[planId];
-    return Math.min(50, Math.max(1, v));
-  }
+  // v76: quizzes are Unlimited for everyone (free and plan).
+  // No daily quiz count limit; the plan-wise daily earning cap
+  // still bounds earnings. null = unlimited.
+  function quizDailyLimitForUser(db, userId, now) { return null; }
   // State for the quiz screen: tier, lifetime correct count, next
   // tier threshold, today's plan limit/remaining, and the questions
   // to offer (active, not answered today, current tier first; other
@@ -1815,13 +1812,14 @@
   function quizState(db, userId, now) {
     var total = quizCorrectTotal(db, userId);
     var tier = quizTierFor(total);
-    var limit = quizDailyLimitForUser(db, userId, now);
     var answeredToday = userId ? claimsToday(db, userId, 'quiz', now) : [];
     var answeredIds = {};
     answeredToday.forEach(function (c) { answeredIds[c.refId] = true; });
     var pool = db.quizQuestions.filter(function (q) {
       return q.active && !answeredIds[q.id];
     });
+    // v76: bank exhausted today -> questions repeat.
+    if (!pool.length) pool = db.quizQuestions.filter(function (q) { return q.active; });
     var inTier = pool.filter(function (q) { return quizDifficulty(q) === tier; });
     var offered = inTier;
     if (!offered.length) {
@@ -1844,8 +1842,9 @@
       quizCorrectTotal: total,
       quizNextTierAt: tier === 'easy' ? 20 : tier === 'medium' ? 50 : null,
       quizTierReward: quizRewardFor(db, tier),
-      quizDailyLimitForUser: limit,
-      quizLeftToday: Math.max(0, limit - answeredToday.length),
+      quizDailyLimitForUser: null,
+      quizLeftToday: null,
+      quizUnlimited: true,
       quizDoneToday: answeredToday.length,
       quizQuestions: offered.map(function (q) {
         return { id: q.id, question: q.question, options: q.options.slice(),
@@ -1856,18 +1855,22 @@
 
   function answerQuiz(db, userId, questionId, optionIndex, now) {
     // No cooldown here: started-challenge answers are exempt (see
-    // COOLDOWN_KINDS). Daily limit / wrong lock / cap still apply.
+    // COOLDOWN_KINDS). Unlimited quizzes (v76); cap still applies.
     var g = guardEarn(db, userId, now); if (g.error) return fail(g.error);
 
     var q = db.quizQuestions.find(function (x) { return x.id === questionId && x.active; });
     if (!q) return fail('Question not found.');
     var today = claimsToday(db, userId, 'quiz', now);
-    if (today.some(function (c) { return c.refId === questionId; })) return fail('You have already answered this question today.');
-    if (today.length >= quizDailyLimitForUser(db, userId, now)) return fail('You have reached today\'s quiz limit. Please try again tomorrow.');
-    var wrongLimit = Math.max(0, Math.floor(Number(db.settings.quizWrongLimit)) || 0);
-    if (wrongLimit > 0 &&
-        today.filter(function (c) { return !c.correct; }).length >= wrongLimit) {
-      return fail('You have given too many wrong answers today. You can play the quiz again tomorrow.');
+    // v76: unlimited quizzes. Same question once until the whole
+    // bank is answered today, then questions repeat. No daily
+    // count limit and no wrong-answer lock; daily earning cap
+    // below still applies.
+    var activeCount = db.quizQuestions.filter(function (q) { return q.active; }).length;
+    var distinctToday = {};
+    today.forEach(function (c) { distinctToday[c.refId] = true; });
+    if (distinctToday[questionId] &&
+        Object.keys(distinctToday).length < activeCount) {
+      return fail('You have already answered this question today.');
     }
     var correct = Number(optionIndex) === q.answer;
     var difficulty = quizDifficulty(q);
@@ -4541,7 +4544,7 @@
   }
 
   function validateDb(db) {
-    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12 || db.version === 13 || db.version === 14 || db.version === 15 || db.version === 16 || db.version === 17 || db.version === 18 || db.version === 19 || db.version === 20 || db.version === 21 || db.version === 22 || db.version === 23 || db.version === 24 || db.version === 25 || db.version === 26 || db.version === 27 || db.version === 28) &&
+    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12 || db.version === 13 || db.version === 14 || db.version === 15 || db.version === 16 || db.version === 17 || db.version === 18 || db.version === 19 || db.version === 20 || db.version === 21 || db.version === 22 || db.version === 23 || db.version === 24 || db.version === 25 || db.version === 26 || db.version === 27 || db.version === 28 || db.version === 29) &&
       Array.isArray(db.users) && Array.isArray(db.ledger) &&
       db.settings && Array.isArray(db.quizQuestions) && Array.isArray(db.adTasks) &&
       Array.isArray(db.ytTasks) && Array.isArray(db.withdraws) && Array.isArray(db.claims));

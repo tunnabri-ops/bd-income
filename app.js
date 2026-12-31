@@ -1632,8 +1632,7 @@
       '<div class="plan-price">' + money(0) +
       '<span class="plan-price-suffix">/forever</span></div>' +
       '<p class="small muted" style="margin:4px 0 12px">No extra bonus<br>' +
-      '<b>' + plural(quizDailyLimitForPlan('free'), 'quiz') +
-      '</b> a day • daily task limits <b>x1</b><br>' +
+      '<b>Unlimited quizzes</b> • daily task limits <b>x1</b><br>' +
       planCapText('free') + '<br><b>Unlimited ads</b></p>' +
       '<button class="btn plain block" disabled>' +
       (!cur ? 'Current plan: Free' : 'Free plan') + '</button></div>';
@@ -1647,7 +1646,7 @@
         (isCurrent ? '<span class="badge green">Current plan</span>' : '') + '</div>' +
         '<div class="plan-price">' + money(price) + '<span class="plan-price-suffix">/1 month</span></div>' +
         '<p class="small muted" style="margin:4px 0 12px">Extra <b>' + bonus + '% bonus</b> on every earning<br>' +
-        '<b>' + plural(quizDailyLimitForPlan(d.id), 'quiz') + '</b> a day • daily task limits <b>x' +
+        '<b>Unlimited quizzes</b> • daily task limits <b>x' +
         planMultFor(d.id) + '</b><br>' +
         planCapText(d.id) + '<br><b>Unlimited ads — double ads income</b><br>Maximum withdraw <b>' +
         money(planWithdrawMax(d.id)) + '</b></p>' +
@@ -1813,7 +1812,6 @@
 
   function homeView() {
     var s = S.settings, u = S.user;
-    var quizLeft = quizDailyInfo().left;
     var spinLeft = Math.max(0, effectiveLimit(s.spinDailyLimit, 'spin') - claimsToday('spin').length);
     var scratchLeft = Math.max(0, effectiveLimit(s.scratchDailyLimit || 2, 'scratch') - claimsToday('scratch').length);
     var mysteryLeft = Math.max(0, effectiveLimit(s.mysteryDailyLimit == null ? 1 : s.mysteryDailyLimit, 'mystery') - claimsToday('mystery').length);
@@ -1852,7 +1850,7 @@
         quizTierInfo().label + ' • ' +
           money(quizTierInfo().rewards[quizTierInfo().tier] === null
             ? s.quizReward : quizTierInfo().rewards[quizTierInfo().tier]) + ' per correct answer',
-        quizLeft + ' of ' + quizDailyInfo().limit + ' left today • ' + quizTierInfo().correctTotal +
+        'Unlimited quizzes • ' + quizTierInfo().correctTotal +
           (quizTierInfo().nextAt ? ' / ' + quizTierInfo().nextAt + ' to ' + quizTierInfo().nextLabel
             : ' correct in total')) +
       earnTile('ad', ICONS.ad, true, 'Watch ads', 'Watch 30 seconds, earn ' + adRewardText(), 'Unlimited') +
@@ -2066,51 +2064,17 @@
   }
 
 
-  /* Daily quiz allowance by plan: Free 10, Plus 15, Pro 20, Premium
-     25, Ultra 30, Pro Ultra 35, Pro Ultra XD 40 (admin settings
-     quizDaily* can override). State may provide quizLeftToday /
-     quizDailyLimitForUser; otherwise computed from plan + settings. */
-  var QUIZ_DAILY_DEFAULTS = { free: 10, plus: 15, pro: 20, premium: 25,
-    ultra: 30, proultra: 35, proultraxd: 40 };
-  function quizDailyLimitForPlan(planId) {
-    var def = PLAN_DEFS.find(function (x) { return x.id === planId; });
-    var key = def ? def.quizKey : 'quizDailyFree';
-    var v = S.settings ? S.settings[key] : null;
-    return v === null || v === undefined || isNaN(Number(v))
-      ? QUIZ_DAILY_DEFAULTS[planId] : Math.max(0, Math.floor(Number(v)));
-  }
+  /* v76: quizzes are Unlimited for everyone (free and plan).
+     No daily quiz count limit; plan-wise daily earning cap
+     still applies. Questions repeat after the bank is done. */
   function quizDailyInfo() {
     var cur = currentPlan();
-    var planId = cur && QUIZ_DAILY_DEFAULTS[cur.plan] !== undefined ? cur.plan : 'free';
-    var limit = quizPick([S, S.quiz, S.user],
-      ['quizDailyLimitForUser', 'quizDailyLimitUser', 'dailyQuizLimitForUser']);
-    limit = limit === null ? quizDailyLimitForPlan(planId)
-      : Math.max(0, Math.floor(Number(limit)) || 0);
-    var done = claimsToday('quiz').length;
-    var left = quizPick([S, S.quiz, S.user],
-      ['quizLeftToday', 'quizRemainingToday', 'quizLeft']);
-    left = left === null ? Math.max(0, limit - done)
-      : Math.max(0, Math.floor(Number(left)) || 0);
-    return {
-      plan: planId, planLabel: planName(planId), limit: limit,
-      done: done, left: left, isFree: planId === 'free',
-      ultraLimit: quizDailyLimitForPlan('proultraxd')
-    };
+    var planId = cur ? cur.plan : 'free';
+    return { plan: planId, planLabel: planName(planId),
+      limit: null, done: claimsToday('quiz').length,
+      left: null, unlimited: true, isFree: planId === 'free' };
   }
-  function quizPlanUpsellHtml(info) {
-    if (!info.isFree || info.left > 0) return '';
-    return '<div class="notice-box" style="margin-top:12px">' +
-      '<b>Upgrade your plan for up to ' + plural(info.ultraLimit, 'quiz') + ' a day</b><br>' +
-      '<span class="small">Free ' + quizDailyLimitForPlan('free') +
-      ' • Plus ' + quizDailyLimitForPlan('plus') +
-      ' • Pro ' + quizDailyLimitForPlan('pro') +
-      ' • Premium ' + quizDailyLimitForPlan('premium') +
-      ' • Ultra ' + quizDailyLimitForPlan('ultra') +
-      ' • Pro Ultra ' + quizDailyLimitForPlan('proultra') +
-      ' • Pro Ultra XD ' + quizDailyLimitForPlan('proultraxd') + ' quizzes a day</span><br>' +
-      '<button class="btn gold small-btn" style="margin-top:8px" data-action="go" data-view="plans">' +
-      ICONS.crown + ' View plans</button></div>';
-  }
+  function quizPlanUpsellHtml(info) { return ''; }
 
   function quizView() {
     var s = S.settings;
@@ -2126,12 +2090,8 @@
         '</b> for every correct ' + tierInfo.label + ' answer. You have ' +
         plural(30, 'second') + ' per question.<br>' +
         'Today you have answered ' + plural(doneToday.length, 'question') +
-        ', with <b>' + left + ' of ' + daily.limit + ' left</b> (' +
-        daily.planLabel + ' plan: ' + plural(daily.limit, 'quiz') +
-        ' a day).</p>' +
-        (left > 0
-          ? '<button class="btn" data-action="quiz-start">Start quiz</button>'
-          : '<p class="badge gold">Today\'s quiz is finished — come back tomorrow</p>') +
+        '. <b>Unlimited quizzes</b> for everyone.</p>' +
+        '<button class="btn" data-action="quiz-start">Start quiz</button>' +
         quizPlanUpsellHtml(daily) +
         '</div>' + contestCard();
     }
@@ -2141,7 +2101,7 @@
         '<p class="muted">' + qs.correctCount + ' of ' + qs.queue.length + ' answers were correct.<br>' +
         'You earned <b>' + money(qs.earned) + '</b> in this round.</p>' +
         '<div class="row" style="justify-content:center">' +
-        (left > 0 ? '<button class="btn" data-action="quiz-start">Play again</button>' : '') +
+        '<button class="btn" data-action="quiz-start">Play again</button>' +
         '<button class="btn plain" data-action="quiz-close">Close</button></div>' +
         quizPlanUpsellHtml(daily) + '</div>';
     }
@@ -4047,7 +4007,7 @@
         ' step="' + (step || 'any') + '" required></label>';
     }
     return '<div class="card admin-settings"><h3>App settings</h3>' +
-      '<p class="muted small">Daily task limits below are the Free-plan (base) values — plan users get more (Plus x1.5, Pro and above x3, rounded up). Quiz has per-plan values below; Watch Ads cap is exact for everyone; the daily earning cap fields below are plan-wise (Free 50, Plus 190, Pro 390, Premium 990, Ultra 1990, Pro Ultra 3990) and shown to users; they include plan/campaign bonus; withdraw maximum per plan is separate.</p>' +
+      '<p class="muted small">Daily task limits below are the Free-plan (base) values — plan users get more (Plus x1.5, Pro and above x3, rounded up). Quizzes are Unlimited for everyone (v76); Watch Ads cap is exact for everyone; the daily earning cap fields below are plan-wise (Free 50, Plus 190, Pro 390, Premium 990, Ultra 1990, Pro Ultra 3990) and shown to users; they include plan/campaign bonus; withdraw maximum per plan is separate.</p>' +
       '<form data-form="settings">' +
       '<details class="admin-settings-section" open>' +
       '<summary>Rewards, limits, contests and plan prices</summary>' +
@@ -4058,13 +4018,6 @@
       numField('telegramBonusMax', 'Telegram join bonus maximum (৳)', s.telegramBonusMax == null ? 10 : s.telegramBonusMax, '1') +
       numField('minWithdraw', 'Referral withdraw minimum — package required (৳)', s.minWithdraw == null ? 200 : s.minWithdraw) +
       numField('quizReward', 'Quiz per correct answer (৳)', s.quizReward) +
-      numField('quizDailyFree', 'Daily quizzes — Free plan', s.quizDailyFree == null ? 10 : s.quizDailyFree, '1') +
-      numField('quizDailyPlus', 'Daily quizzes — Plus plan', s.quizDailyPlus == null ? 15 : s.quizDailyPlus, '1') +
-      numField('quizDailyPro', 'Daily quizzes — Pro plan', s.quizDailyPro == null ? 20 : s.quizDailyPro, '1') +
-      numField('quizDailyPremium', 'Daily quizzes — Premium plan', s.quizDailyPremium == null ? 25 : s.quizDailyPremium, '1') +
-      numField('quizDailyUltra', 'Daily quizzes — Ultra plan', s.quizDailyUltra == null ? 30 : s.quizDailyUltra, '1') +
-      numField('quizDailyProUltra', 'Daily quizzes — Pro Ultra plan', s.quizDailyProUltra == null ? 35 : s.quizDailyProUltra, '1') +
-      numField('quizDailyProUltraXd', 'Daily quizzes — Pro Ultra XD plan', s.quizDailyProUltraXd == null ? 40 : s.quizDailyProUltraXd, '1') +
       (s.quizRewardMedium != null
         ? numField('quizRewardMedium', 'Quiz Medium reward (৳)', s.quizRewardMedium) : '') +
       (s.quizRewardHard != null
@@ -4127,7 +4080,6 @@
       numField('planDurationDays', 'Plan duration (days)', s.planDurationDays == null ? 30 : s.planDurationDays, '1') +
       numField('dailyEarningCap', 'Daily earning limit — Free (৳/day) — 0 means no cap', s.dailyEarningCap == null ? 50 : s.dailyEarningCap) +
       numField('taskCooldownSeconds', 'Gap between tasks (seconds) — 0 turns off', s.taskCooldownSeconds == null ? 10 : s.taskCooldownSeconds, '1') +
-      numField('quizWrongLimit', 'Max wrong quiz answers per day — 0 turns off', s.quizWrongLimit == null ? 3 : s.quizWrongLimit, '1') +
       numField('refContestPrize1', 'Referral contest 1st prize (৳)', s.refContestPrize1 == null ? 300 : s.refContestPrize1) +
       numField('refContestPrize2', 'Referral contest 2nd prize (৳)', s.refContestPrize2 == null ? 150 : s.refContestPrize2) +
       numField('refContestPrize3', 'Referral contest 3rd prize (৳)', s.refContestPrize3 == null ? 75 : s.refContestPrize3) +
@@ -4344,6 +4296,7 @@
     clearTimeout(quizAdvanceTimer); quizAdvanceTimer = null;
     var doneIds = claimsToday('quiz').map(function (c) { return c.refId; });
     var pool = S.quizQuestions.filter(function (q) { return doneIds.indexOf(q.id) === -1; });
+    if (!pool.length) pool = S.quizQuestions.slice(); // v76: repeat after bank exhausted
     var tierPool = pool.filter(function (q) {
       return (quizNormTier(q.difficulty) || 'easy') === quizTierInfo().tier;
     });
@@ -4352,9 +4305,8 @@
       var j = Math.floor(Math.random() * (i + 1));
       var tmp = pool[i]; pool[i] = pool[j]; pool[j] = tmp;
     }
-    var left = quizDailyInfo().left;
-    var queue = pool.slice(0, left).map(function (q) { return q.id; });
-    if (!queue.length) { toast('All of today\'s questions are finished. Come back tomorrow.'); quizSession = null; render(); return; }
+    var queue = pool.map(function (q) { return q.id; }); // unlimited
+    if (!queue.length) { toast('No quiz questions available yet.'); quizSession = null; render(); return; }
     quizSession = { queue: queue, index: 0, picked: null, correctOption: null,
       lastCorrect: false, lastReward: 0, correctCount: 0, earned: 0, busy: false };
     render();
@@ -5874,11 +5826,6 @@
         telegramBonusMin: Number(get('telegramBonusMin')),
         telegramBonusMax: Number(get('telegramBonusMax')),
         quizReward: Number(get('quizReward')),
-        quizDailyFree: Number(get('quizDailyFree')), quizDailyPlus: Number(get('quizDailyPlus')),
-        quizDailyPro: Number(get('quizDailyPro')), quizDailyPremium: Number(get('quizDailyPremium')),
-        quizDailyUltra: Number(get('quizDailyUltra')),
-        quizDailyProUltra: Number(get('quizDailyProUltra')),
-        quizDailyProUltraXd: Number(get('quizDailyProUltraXd')),
         adDailyLimit: Number(get('adDailyLimit')),
         adRewardMin: Number(get('adRewardMin')),
         adRewardMax: Number(get('adRewardMax')),
@@ -5922,7 +5869,6 @@
         planNagadNumber: get('planNagadNumber'),
         dailyEarningCap: Number(get('dailyEarningCap')),
         taskCooldownSeconds: Number(get('taskCooldownSeconds')),
-        quizWrongLimit: Number(get('quizWrongLimit')),
         referralCommission2Percent: Number(get('referralCommission2Percent')),
         luckyDrawPrize: Number(get('luckyDrawPrize')),
         mysteryDailyLimit: Number(get('mysteryDailyLimit')),
