@@ -491,9 +491,9 @@
       memoryReward: 1, memoryDailyLimit: 3,
       firstWithdrawMin: 20, firstWithdrawMax: 20, minWithdraw: 200, // v69 referral minimum
       requirePlanAfterFirstWithdraw: false, // v59: free earning
-      planPlusPrice: 300, planProPrice: 500,
-      planPremiumPrice: 1000, planUltraPrice: 2000,
-      planProUltraPrice: 5000, planProUltraXdPrice: 5000,
+      planPlusPrice: 100, planProPrice: 200,
+      planPremiumPrice: 500, planUltraPrice: 1000,
+      planProUltraPrice: 2000, planProUltraXdPrice: 5000,
       planPlusBonusPercent: 10, planProBonusPercent: 25,
       planPremiumBonusPercent: 50, planUltraBonusPercent: 100,
       planProUltraBonusPercent: 150, planProUltraXdBonusPercent: 200,
@@ -503,9 +503,9 @@
       dailyCapUltra: 500, dailyCapProUltra: 500,
       dailyCapProUltraXd: 500,
       // v51: exact withdraw amount per plan.
-      withdrawMaxPlus: 500, withdrawMaxPro: 900,
-      withdrawMaxPremium: 1900, withdrawMaxUltra: 3800,
-      withdrawMaxProUltra: 9500, withdrawMaxProUltraXd: 8500,
+      withdrawMaxPlus: 190, withdrawMaxPro: 390,
+      withdrawMaxPremium: 990, withdrawMaxUltra: 1990,
+      withdrawMaxProUltra: 3990, withdrawMaxProUltraXd: 8500,
       // v39: withdraw opens 4 days after registration, and for
       // existing users 4 days after the v39 go-live moment
       // (withdrawUnlockAt, set by the migration / local upgrade;
@@ -542,7 +542,7 @@
 
   function createDb() {
     return {
-      version: 25, settings: defaultSettings(), users: [], ledger: [],
+      version: 26, settings: defaultSettings(), users: [], ledger: [],
       referrals: [], claims: [], withdraws: [],
       quizQuestions: SEED_QUIZ.map(function (q, i) {
         return { id: 'quiz_' + (i + 1), question: q.question, options: q.options.slice(),
@@ -832,7 +832,20 @@
     if (oldVersion < 24) db.settings.adDailyLimit = 60;
     // v67: double-reward ad sessions.
     if (!Array.isArray(db.doubleAdSessions)) db.doubleAdSessions = [];
-    db.version = 25;
+    // v70: plan prices/amounts 100->190, 200->390, 500->990,
+    // 1000->1990, 2000->3990 (XD hidden, holders keep 8500).
+    if (oldVersion < 26) {
+      db.settings.planPlusPrice = 100; db.settings.planProPrice = 200;
+      db.settings.planPremiumPrice = 500;
+      db.settings.planUltraPrice = 1000;
+      db.settings.planProUltraPrice = 2000;
+      db.settings.withdrawMaxPlus = 190;
+      db.settings.withdrawMaxPro = 390;
+      db.settings.withdrawMaxPremium = 990;
+      db.settings.withdrawMaxUltra = 1990;
+      db.settings.withdrawMaxProUltra = 3990;
+    }
+    db.version = 26;
     return db;
   }
 
@@ -987,11 +1000,11 @@
     return null;
   }
   var PLANS = [
-    { id: 'plus', name: 'Plus', priceKey: 'planPlusPrice', bonusKey: 'planPlusBonusPercent', capKey: 'dailyCapPlus', capDefault: 500, withdrawMaxKey: 'withdrawMaxPlus', withdrawMaxDefault: 500 },
-    { id: 'pro', name: 'Pro', priceKey: 'planProPrice', bonusKey: 'planProBonusPercent', capKey: 'dailyCapPro', capDefault: 500, withdrawMaxKey: 'withdrawMaxPro', withdrawMaxDefault: 900 },
-    { id: 'premium', name: 'Premium', priceKey: 'planPremiumPrice', bonusKey: 'planPremiumBonusPercent', capKey: 'dailyCapPremium', capDefault: 500, withdrawMaxKey: 'withdrawMaxPremium', withdrawMaxDefault: 1900 },
-    { id: 'ultra', name: 'Ultra', priceKey: 'planUltraPrice', bonusKey: 'planUltraBonusPercent', capKey: 'dailyCapUltra', capDefault: 500, withdrawMaxKey: 'withdrawMaxUltra', withdrawMaxDefault: 3800 },
-    { id: 'proultra', name: 'Pro Ultra', priceKey: 'planProUltraPrice', bonusKey: 'planProUltraBonusPercent', capKey: 'dailyCapProUltra', capDefault: 500, withdrawMaxKey: 'withdrawMaxProUltra', withdrawMaxDefault: 9500 },
+    { id: 'plus', name: 'Plus', priceKey: 'planPlusPrice', bonusKey: 'planPlusBonusPercent', capKey: 'dailyCapPlus', capDefault: 500, withdrawMaxKey: 'withdrawMaxPlus', withdrawMaxDefault: 190 },
+    { id: 'pro', name: 'Pro', priceKey: 'planProPrice', bonusKey: 'planProBonusPercent', capKey: 'dailyCapPro', capDefault: 500, withdrawMaxKey: 'withdrawMaxPro', withdrawMaxDefault: 390 },
+    { id: 'premium', name: 'Premium', priceKey: 'planPremiumPrice', bonusKey: 'planPremiumBonusPercent', capKey: 'dailyCapPremium', capDefault: 500, withdrawMaxKey: 'withdrawMaxPremium', withdrawMaxDefault: 990 },
+    { id: 'ultra', name: 'Ultra', priceKey: 'planUltraPrice', bonusKey: 'planUltraBonusPercent', capKey: 'dailyCapUltra', capDefault: 500, withdrawMaxKey: 'withdrawMaxUltra', withdrawMaxDefault: 1990 },
+    { id: 'proultra', name: 'Pro Ultra', priceKey: 'planProUltraPrice', bonusKey: 'planProUltraBonusPercent', capKey: 'dailyCapProUltra', capDefault: 500, withdrawMaxKey: 'withdrawMaxProUltra', withdrawMaxDefault: 3990 },
     { id: 'proultraxd', name: 'Pro Ultra XD', priceKey: 'planProUltraXdPrice', bonusKey: 'planProUltraXdBonusPercent', capKey: 'dailyCapProUltraXd', capDefault: 500, withdrawMaxKey: 'withdrawMaxProUltraXd', withdrawMaxDefault: 8500 }
   ];
   function planDef(planId) {
@@ -4487,7 +4500,7 @@
   }
 
   function validateDb(db) {
-    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12 || db.version === 13 || db.version === 14 || db.version === 15 || db.version === 16 || db.version === 17 || db.version === 18 || db.version === 19 || db.version === 20 || db.version === 21 || db.version === 22 || db.version === 23 || db.version === 24 || db.version === 25) &&
+    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12 || db.version === 13 || db.version === 14 || db.version === 15 || db.version === 16 || db.version === 17 || db.version === 18 || db.version === 19 || db.version === 20 || db.version === 21 || db.version === 22 || db.version === 23 || db.version === 24 || db.version === 25 || db.version === 26) &&
       Array.isArray(db.users) && Array.isArray(db.ledger) &&
       db.settings && Array.isArray(db.quizQuestions) && Array.isArray(db.adTasks) &&
       Array.isArray(db.ytTasks) && Array.isArray(db.withdraws) && Array.isArray(db.claims));
