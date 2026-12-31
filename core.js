@@ -541,9 +541,129 @@
     };
   }
 
+
+  // v80: settings whitelist for non-admin clients. Internal
+  // figures (hidden ad cap, admin hash, old withdraw rules,
+  // quiz tier limits) never leave the server / local db.
+  var PUBLIC_SETTING_KEYS = [
+      'referralBonus',
+      'refPlanBonus',
+      'telegramBonusMin',
+      'telegramBonusMax',
+      'quizReward',
+      'quizRewardMedium',
+      'quizRewardHard',
+      'adRewardMin',
+      'adRewardMax',
+      'spinDailyLimit',
+      'checkinReward',
+      'checkinStreakBonus',
+      'missionBonus',
+      'missionQuizTarget',
+      'missionSpinTarget',
+      'scratchDailyLimit',
+      'levelBonus',
+      'referralCommissionPercent',
+      'referralCommission2Percent',
+      'contestPrize1',
+      'contestPrize2',
+      'contestPrize3',
+      'luckyDrawPrize',
+      'mysteryDailyLimit',
+      'mysteryMaxPrize',
+      'campaignEnabled',
+      'campaignTitle',
+      'campaignText',
+      'campaignBonusPercent',
+      'mathReward',
+      'mathDailyLimit',
+      'hourlyBonus',
+      'hourlyDailyLimit',
+      'memoryReward',
+      'memoryDailyLimit',
+      'minWithdraw',
+      'planPlusPrice',
+      'planProPrice',
+      'planPremiumPrice',
+      'planUltraPrice',
+      'planProUltraPrice',
+      'planProUltraXdPrice',
+      'planPlusBonusPercent',
+      'planProBonusPercent',
+      'planPremiumBonusPercent',
+      'planUltraBonusPercent',
+      'planProUltraBonusPercent',
+      'planProUltraXdBonusPercent',
+      'dailyCapPlus',
+      'dailyCapPro',
+      'dailyCapPremium',
+      'dailyCapUltra',
+      'dailyCapProUltra',
+      'dailyCapProUltraXd',
+      'withdrawMaxPlus',
+      'withdrawMaxPro',
+      'withdrawMaxPremium',
+      'withdrawMaxUltra',
+      'withdrawMaxProUltra',
+      'withdrawMaxProUltraXd',
+      'withdrawWaitDays',
+      'withdrawUnlockAt',
+      'otpEnabled',
+      'planDurationDays',
+      'planPaymentNumber',
+      'planPaymentMethod',
+      'planBkashNumber',
+      'planNagadNumber',
+      'dailyEarningCap',
+      'taskCooldownSeconds',
+      'refContestPrize1',
+      'refContestPrize2',
+      'refContestPrize3',
+      'shareReward',
+      'birthdayBonus',
+      'captchaReward',
+      'captchaDailyLimit',
+      'wordReward',
+      'wordDailyLimit',
+      'trueFalseReward',
+      'trueFalseDailyLimit',
+      'pictureReward',
+      'pictureDailyLimit',
+      'typingReward',
+      'typingDailyLimit',
+      'puzzleReward',
+      'puzzleDailyAttempts',
+      'pollReward',
+      'pollDailyLimit',
+      'tickerEnabled',
+      'tickerText',
+      'tickerSpeed',
+      'telegramUrl',
+      'telegramBotUsername',
+      'notice',
+      'supportWhatsapp',
+      'supportTelegram'];
+  function publicSettings(settings) {
+    var out = {};
+    PUBLIC_SETTING_KEYS.forEach(function (k) {
+      if (settings && settings[k] !== undefined) out[k] = settings[k];
+    });
+    return out;
+  }
+  // v80: OTP bombing guard (local parity): at most 500 code
+  // emails per rolling 24 hours across signup + forgot.
+  var OTP_GLOBAL_DAILY_CAP = 500;
+  function otpRateOk(db, nowMs) {
+    if (!Array.isArray(db.otpSendLog)) db.otpSendLog = [];
+    db.otpSendLog = db.otpSendLog.filter(function (t) {
+      return nowMs - t < 24 * 3600000;
+    });
+    return db.otpSendLog.length < OTP_GLOBAL_DAILY_CAP;
+  }
+
   function createDb() {
     return {
-      version: 32, settings: defaultSettings(), users: [], ledger: [],
+      version: 33, settings: defaultSettings(), users: [], ledger: [],
       referrals: [], claims: [], withdraws: [],
       quizQuestions: SEED_QUIZ.map(function (q, i) {
         return { id: 'quiz_' + (i + 1), question: q.question, options: q.options.slice(),
@@ -561,7 +681,8 @@
       supportTickets: [], luckyDraws: [],
       mathChallenges: [], memoryChallenges: [], planOrders: [],
       pushSubscriptions: [], pushQueue: [], fcmTokens: [], pushConfig: { publicKey: '' },
-      passwordOtps: [], signupOtps: [], signupVerifications: []
+      passwordOtps: [], signupOtps: [], signupVerifications: [],
+      otpSendLog: []
     };
   }
 
@@ -646,7 +767,7 @@
      'visitTasks', 'articles', 'articleSessions', 'giftItems',
      'giftOrders', 'refContestAwards',
      'searchTasks', 'taskChallenges', 'polls', 'pollVotes',
-     'passwordOtps', 'signupOtps', 'signupVerifications'
+     'passwordOtps', 'signupOtps', 'signupVerifications', 'otpSendLog'
     ].forEach(function (k) { if (!Array.isArray(db[k])) db[k] = []; });
     db.users.forEach(function (u) {
       if (!u.telegramVerifyCode) u.telegramVerifyCode = makeVerifyCode(db);
@@ -870,7 +991,7 @@
     if (!Array.isArray(db.promoAttempts)) db.promoAttempts = [];
     // v79: OTP-verified signup marker (single-use, 30 minutes).
     if (!Array.isArray(db.signupVerifications)) db.signupVerifications = [];
-    db.version = 32;
+    db.version = 33;
     return db;
   }
 
@@ -1147,7 +1268,7 @@
     var s = db.settings;
     return {
       quiz: quizDailyLimitForUser(db, userId, now),
-      ad: Math.max(0, Math.floor(s.adDailyLimit == null ? 60 : s.adDailyLimit) || 0),
+      ad: null, // v80: hidden ad cap never sent to clients
       spin: effectiveDailyLimit(db, user, s.spinDailyLimit, now),
       scratch: effectiveDailyLimit(db, user, s.scratchDailyLimit, now),
       mystery: effectiveDailyLimit(db, user, s.mysteryDailyLimit, now),
@@ -3985,9 +4106,13 @@
     if (recent.length) {
       return fail('Please wait a minute before asking for a new code.');
     }
+    if (!otpRateOk(db, nowMs)) {
+      return fail('Too many code requests. Please try again later.');
+    }
     var r = typeof rand === 'function' ? rand() : Math.random();
     var code = String(100000 + Math.floor(
       Math.min(0.999999, Math.max(0, r)) * 900000));
+    db.otpSendLog.push(nowMs);
     db.passwordOtps = db.passwordOtps.filter(function (o) {
       return o.userId !== user.id || o.usedAt;
     });
@@ -4066,9 +4191,13 @@
     if (recent.length) {
       return fail('Please wait a minute before asking for a new code.');
     }
+    if (!otpRateOk(db, nowMs)) {
+      return fail('Too many code requests. Please try again later.');
+    }
     var r = typeof rand === 'function' ? rand() : Math.random();
     var code = String(100000 + Math.floor(
       Math.min(0.999999, Math.max(0, r)) * 900000));
+    db.otpSendLog.push(nowMs);
     db.signupOtps = db.signupOtps.filter(function (o) {
       return o.email !== clean || o.usedAt;
     });
@@ -4678,7 +4807,7 @@
   }
 
   function validateDb(db) {
-    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12 || db.version === 13 || db.version === 14 || db.version === 15 || db.version === 16 || db.version === 17 || db.version === 18 || db.version === 19 || db.version === 20 || db.version === 21 || db.version === 22 || db.version === 23 || db.version === 24 || db.version === 25 || db.version === 26 || db.version === 27 || db.version === 28 || db.version === 29 || db.version === 30 || db.version === 31 || db.version === 32) &&
+    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12 || db.version === 13 || db.version === 14 || db.version === 15 || db.version === 16 || db.version === 17 || db.version === 18 || db.version === 19 || db.version === 20 || db.version === 21 || db.version === 22 || db.version === 23 || db.version === 24 || db.version === 25 || db.version === 26 || db.version === 27 || db.version === 28 || db.version === 29 || db.version === 30 || db.version === 31 || db.version === 32 || db.version === 33) &&
       Array.isArray(db.users) && Array.isArray(db.ledger) &&
       db.settings && Array.isArray(db.quizQuestions) && Array.isArray(db.adTasks) &&
       Array.isArray(db.ytTasks) && Array.isArray(db.withdraws) && Array.isArray(db.claims));
@@ -4690,7 +4819,8 @@
     spinLabelAngle: spinLabelAngle, spinFinalRotation: spinFinalRotation, SCRATCH_PRIZES: SCRATCH_PRIZES,
     MYSTERY_PRIZES: MYSTERY_PRIZES,
     LEVEL_THRESHOLDS: LEVEL_THRESHOLDS,
-    createDb: createDb, migrateDb: migrateDb, defaultSettings: defaultSettings, dhakaDate: dhakaDate,
+    createDb: createDb, migrateDb: migrateDb, defaultSettings: defaultSettings,
+    publicSettings: publicSettings, PUBLIC_SETTING_KEYS: PUBLIC_SETTING_KEYS, dhakaDate: dhakaDate,
     validPhone: validPhone, validEmail: validEmail, validUrl: validUrl,
     isDisposableEmail: isDisposableEmail, normalizeEmail: normalizeEmail,
     DISPOSABLE_EMAIL_ERROR: DISPOSABLE_EMAIL_ERROR,

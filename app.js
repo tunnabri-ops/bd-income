@@ -334,7 +334,11 @@
         (C.maybeBirthday && C.maybeBirthday(db, me)))) saveLocalDb();
     S = {
       user: publicUser(me),
-      settings: db.settings,
+      settings: (sessionStorage.getItem('bd_admin') === '1' ||
+        (me && me.isAdmin))
+        ? db.settings
+        : (C.publicSettings ? C.publicSettings(db.settings)
+           : db.settings),
       quizQuestions: db.quizQuestions.filter(function (q) { return q.active; })
         .map(function (q) { return { id: q.id, question: q.question, options: q.options, difficulty: q.difficulty || 'easy' }; }),
       adTasks: db.adTasks.filter(function (t) { return t.active; }),
@@ -587,7 +591,8 @@
     });
   }
   function emptyState() {
-    return { user: null, settings: C.defaultSettings(), quizQuestions: [], adTasks: [], ytTasks: [],
+    return { user: null, settings: C.publicSettings
+        ? C.publicSettings(C.defaultSettings()) : C.defaultSettings(), quizQuestions: [], adTasks: [], ytTasks: [],
       socialTasks: [], videoTasks: [], proofTasks: [], proofSubmissions: [],
       visitTasks: [], articles: [], giftItems: [], giftOrders: [],
       searchTasks: [], polls: [], puzzle: null,
@@ -614,6 +619,11 @@
     Object.keys(defaults).forEach(function (k) {
       if (state.settings[k] === undefined) state.settings[k] = defaults[k];
     });
+    // v80: internal settings never stay on a non-admin client
+    // (server whitelist + strip defaults filled in above).
+    if (!(state.user && state.user.isAdmin) && C.publicSettings) {
+      state.settings = C.publicSettings(state.settings);
+    }
     if (state.user && state.user.level === undefined) state.user.level = 1;
     // v69 fallbacks for an older server: referral withdraw
     // minimum 200 TK and a package (active plan) is required
@@ -1750,7 +1760,8 @@
      Ads show ONLY inside Earn -> Watch Ads, and only after
      the user taps Watch ad. No ads on Home, Wallet, Refer,
      Profile, admin, login or the Telegram gate. Each unit
-     runs in its own iframe (srcdoc) so atOptions cannot
+     runs in its own sandboxed iframe (srcdoc, no
+     allow-same-origin) so atOptions cannot
      collide; slots lazy-load and reserve height. */
   var AD_UNITS = {
     native: { kind: 'native', id: '6c26f52a23a4c12977a1840637134ea5',
@@ -1793,6 +1804,10 @@
       f.title = 'Advertisement';
       f.loading = 'lazy';
       f.setAttribute('scrolling', 'no');
+      // v80: sandboxed (no allow-same-origin) so the ad
+      // script cannot read the login session/localStorage.
+      f.setAttribute('sandbox',
+        'allow-scripts allow-popups allow-popups-to-escape-sandbox');
       f.style.height = u.h + 'px';
       if (u.w) f.style.width = 'min(100%,' + u.w + 'px)';
       f.srcdoc = adFrameDoc(u);
@@ -2156,8 +2171,6 @@
   }
   function watchAdsView() {
     var s = S.settings;
-    var limit = Math.max(0, Math.floor(s.adDailyLimit == null ? 60 : s.adDailyLimit) || 0);
-    var left = Math.max(0, limit - claimsToday('ad').length);
     var rMult = doubleAdsEligible() ? 2 : 1;
     var rMin = (s.adRewardMin == null ? 1 : s.adRewardMin) * rMult;
     var rMax = (s.adRewardMax == null ? 2 : s.adRewardMax) * rMult;
@@ -2174,10 +2187,6 @@
         '<button class="btn block" data-action="ad-reward-claim" id="claim-ad-reward"' +
         (remain > 0 ? ' disabled>Please wait… ' + plural(remain, 'second') : '>Claim reward') +
         '</button></div>';
-    } else if (left <= 0) {
-      html += '<div class="card"><div class="empty">' +
-        '<div class="big">Please try again tomorrow</div>' +
-        'Please come back tomorrow.</div></div>';
     } else {
       html += '<div class="card center">' +
         '<button class="btn block" data-action="ad-reward-start">Watch ad</button></div>';
@@ -3994,7 +4003,7 @@
       '</div></div>';
   }
   function adminSettings() {
-    var s = S.settings;
+    var s = (S.admin && S.admin.settings) || S.settings;
     var FIELD_LIMITS = { quizDailyFree: [1, 50], quizDailyPlus: [1, 50],
       quizDailyPro: [1, 50], quizDailyPremium: [1, 50],
       quizDailyUltra: [1, 50], quizDailyProUltra: [1, 50],
