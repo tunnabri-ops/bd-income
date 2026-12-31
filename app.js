@@ -1634,8 +1634,7 @@
       '<p class="small muted" style="margin:4px 0 12px">No extra bonus<br>' +
       '<b>' + plural(quizDailyLimitForPlan('free'), 'quiz') +
       '</b> a day • daily task limits <b>x1</b><br>' +
-      planCapText('free') + '<br>' +
-      'Earn free. Buy a plan to withdraw.</p>' +
+      planCapText('free') + '</p>' +
       '<button class="btn plain block" disabled>' +
       (!cur ? 'Current plan: Free' : 'Free plan') + '</button></div>';
     html += PLAN_DEFS.filter(function(d){return d.id!=='proultraxd';}).map(function (d) {
