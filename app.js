@@ -1594,7 +1594,7 @@
   // Daily earning cap for a plan id (v72 plan-wise limit,
   // shown to users; Watch Ads category stays Unlimited).
   function planDailyCap(planId) {
-    var base = S.settings.dailyEarningCap == null ? 20
+    var base = S.settings.dailyEarningCap == null ? 50
       : Number(S.settings.dailyEarningCap);
     if (!(base > 0)) return 0;
     var d = PLAN_DEFS.find(function (x) { return x.id === planId; });
@@ -4047,7 +4047,7 @@
         ' step="' + (step || 'any') + '" required></label>';
     }
     return '<div class="card admin-settings"><h3>App settings</h3>' +
-      '<p class="muted small">Daily task limits below are the Free-plan (base) values — plan users get more (Plus x1.5, Pro and above x3, rounded up). Quiz has per-plan values below; Watch Ads cap is exact for everyone; the daily earning cap fields below are plan-wise (Free 20, Plus 50, Pro 80, Premium 150, Ultra 250, Pro Ultra 400) and shown to users; they include plan/campaign bonus; withdraw maximum per plan is separate.</p>' +
+      '<p class="muted small">Daily task limits below are the Free-plan (base) values — plan users get more (Plus x1.5, Pro and above x3, rounded up). Quiz has per-plan values below; Watch Ads cap is exact for everyone; the daily earning cap fields below are plan-wise (Free 50, Plus 190, Pro 390, Premium 990, Ultra 1990, Pro Ultra 3990) and shown to users; they include plan/campaign bonus; withdraw maximum per plan is separate.</p>' +
       '<form data-form="settings">' +
       '<details class="admin-settings-section" open>' +
       '<summary>Rewards, limits, contests and plan prices</summary>' +
@@ -4125,7 +4125,7 @@
       '<option value="0"' + (s.otpEnabled ? '' : ' selected') + '>Off — not set up yet</option>' +
       '<option value="1"' + (s.otpEnabled ? ' selected' : '') + '>On — send OTP by email</option></select></label>' +
       numField('planDurationDays', 'Plan duration (days)', s.planDurationDays == null ? 30 : s.planDurationDays, '1') +
-      numField('dailyEarningCap', 'Daily earning limit — Free (৳/day) — 0 means no cap', s.dailyEarningCap == null ? 20 : s.dailyEarningCap) +
+      numField('dailyEarningCap', 'Daily earning limit — Free (৳/day) — 0 means no cap', s.dailyEarningCap == null ? 50 : s.dailyEarningCap) +
       numField('taskCooldownSeconds', 'Gap between tasks (seconds) — 0 turns off', s.taskCooldownSeconds == null ? 10 : s.taskCooldownSeconds, '1') +
       numField('quizWrongLimit', 'Max wrong quiz answers per day — 0 turns off', s.quizWrongLimit == null ? 3 : s.quizWrongLimit, '1') +
       numField('refContestPrize1', 'Referral contest 1st prize (৳)', s.refContestPrize1 == null ? 300 : s.refContestPrize1) +

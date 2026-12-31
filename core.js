@@ -519,7 +519,7 @@
       otpEnabled: false,
       planDurationDays: 30, planPaymentNumber: '', planPaymentMethod: 'bKash',
       planBkashNumber: '', planNagadNumber: '',
-      dailyEarningCap: 20, withdrawMinAccountDays: 0, // v72 Free daily limit
+      dailyEarningCap: 50, withdrawMinAccountDays: 0, // v75 Free daily limit
       withdrawMinReferrals: 0, withdrawCooldownDays: 0,
       taskCooldownSeconds: 10, quizWrongLimit: 3,
       refContestPrize1: 300, refContestPrize2: 150, refContestPrize3: 75,
@@ -543,7 +543,7 @@
 
   function createDb() {
     return {
-      version: 27, settings: defaultSettings(), users: [], ledger: [],
+      version: 28, settings: defaultSettings(), users: [], ledger: [],
       referrals: [], claims: [], withdraws: [],
       quizQuestions: SEED_QUIZ.map(function (q, i) {
         return { id: 'quiz_' + (i + 1), question: q.question, options: q.options.slice(),
@@ -857,7 +857,9 @@
       db.settings.dailyCapProUltra = 3990;
       db.settings.dailyCapProUltraXd = 8500;
     }
-    db.version = 27;
+    // v75: Free daily limit 20 -> 50 (expired plan = Free 50).
+    if (oldVersion < 28) db.settings.dailyEarningCap = 50;
+    db.version = 28;
     return db;
   }
 
@@ -1057,7 +1059,7 @@
     return a ? a.id : 'free';
   }
   // Daily earning cap (TK/day, admin-editable settings): v72
-  // plan-wise limit (Free 20, Plus 190, Pro 390, Premium 990,
+  // plan-wise limit (Free 50, Plus 190, Pro 390, Premium 990,
   // Ultra 1990, Pro Ultra 3990, XD 8500), shown to users.
   // Plan/campaign bonus counts toward the cap
   // and is trimmed at it. Daily task-count limits scale by the
@@ -4539,7 +4541,7 @@
   }
 
   function validateDb(db) {
-    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12 || db.version === 13 || db.version === 14 || db.version === 15 || db.version === 16 || db.version === 17 || db.version === 18 || db.version === 19 || db.version === 20 || db.version === 21 || db.version === 22 || db.version === 23 || db.version === 24 || db.version === 25 || db.version === 26 || db.version === 27) &&
+    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12 || db.version === 13 || db.version === 14 || db.version === 15 || db.version === 16 || db.version === 17 || db.version === 18 || db.version === 19 || db.version === 20 || db.version === 21 || db.version === 22 || db.version === 23 || db.version === 24 || db.version === 25 || db.version === 26 || db.version === 27 || db.version === 28) &&
       Array.isArray(db.users) && Array.isArray(db.ledger) &&
       db.settings && Array.isArray(db.quizQuestions) && Array.isArray(db.adTasks) &&
       Array.isArray(db.ytTasks) && Array.isArray(db.withdraws) && Array.isArray(db.claims));
