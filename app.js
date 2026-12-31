@@ -1480,12 +1480,12 @@
       '</div></div></div>';
   }
   var PLAN_DEFS = [
-    { id: 'plus', name: 'Plus', priceKey: 'planPlusPrice', bonusKey: 'planPlusBonusPercent', capKey: 'dailyCapPlus', capDefault: 500, withdrawMaxKey: 'withdrawMaxPlus', withdrawMaxDefault: 190, quizKey: 'quizDailyPlus' },
-    { id: 'pro', name: 'Pro', priceKey: 'planProPrice', bonusKey: 'planProBonusPercent', capKey: 'dailyCapPro', capDefault: 500, withdrawMaxKey: 'withdrawMaxPro', withdrawMaxDefault: 390, quizKey: 'quizDailyPro' },
-    { id: 'premium', name: 'Premium', priceKey: 'planPremiumPrice', bonusKey: 'planPremiumBonusPercent', capKey: 'dailyCapPremium', capDefault: 500, withdrawMaxKey: 'withdrawMaxPremium', withdrawMaxDefault: 990, quizKey: 'quizDailyPremium' },
-    { id: 'ultra', name: 'Ultra', priceKey: 'planUltraPrice', bonusKey: 'planUltraBonusPercent', capKey: 'dailyCapUltra', capDefault: 500, withdrawMaxKey: 'withdrawMaxUltra', withdrawMaxDefault: 1990, quizKey: 'quizDailyUltra' },
-    { id: 'proultra', name: 'Pro Ultra', priceKey: 'planProUltraPrice', bonusKey: 'planProUltraBonusPercent', capKey: 'dailyCapProUltra', capDefault: 500, withdrawMaxKey: 'withdrawMaxProUltra', withdrawMaxDefault: 3990, quizKey: 'quizDailyProUltra' },
-    { id: 'proultraxd', name: 'Pro Ultra XD', priceKey: 'planProUltraXdPrice', bonusKey: 'planProUltraXdBonusPercent', capKey: 'dailyCapProUltraXd', capDefault: 500, withdrawMaxKey: 'withdrawMaxProUltraXd', withdrawMaxDefault: 8500, quizKey: 'quizDailyProUltraXd' }
+    { id: 'plus', name: 'Plus', priceKey: 'planPlusPrice', bonusKey: 'planPlusBonusPercent', capKey: 'dailyCapPlus', capDefault: 190, withdrawMaxKey: 'withdrawMaxPlus', withdrawMaxDefault: 190, quizKey: 'quizDailyPlus' },
+    { id: 'pro', name: 'Pro', priceKey: 'planProPrice', bonusKey: 'planProBonusPercent', capKey: 'dailyCapPro', capDefault: 390, withdrawMaxKey: 'withdrawMaxPro', withdrawMaxDefault: 390, quizKey: 'quizDailyPro' },
+    { id: 'premium', name: 'Premium', priceKey: 'planPremiumPrice', bonusKey: 'planPremiumBonusPercent', capKey: 'dailyCapPremium', capDefault: 990, withdrawMaxKey: 'withdrawMaxPremium', withdrawMaxDefault: 990, quizKey: 'quizDailyPremium' },
+    { id: 'ultra', name: 'Ultra', priceKey: 'planUltraPrice', bonusKey: 'planUltraBonusPercent', capKey: 'dailyCapUltra', capDefault: 1990, withdrawMaxKey: 'withdrawMaxUltra', withdrawMaxDefault: 1990, quizKey: 'quizDailyUltra' },
+    { id: 'proultra', name: 'Pro Ultra', priceKey: 'planProUltraPrice', bonusKey: 'planProUltraBonusPercent', capKey: 'dailyCapProUltra', capDefault: 3990, withdrawMaxKey: 'withdrawMaxProUltra', withdrawMaxDefault: 3990, quizKey: 'quizDailyProUltra' },
+    { id: 'proultraxd', name: 'Pro Ultra XD', priceKey: 'planProUltraXdPrice', bonusKey: 'planProUltraXdBonusPercent', capKey: 'dailyCapProUltraXd', capDefault: 8500, withdrawMaxKey: 'withdrawMaxProUltraXd', withdrawMaxDefault: 8500, quizKey: 'quizDailyProUltraXd' }
   ];
   function planName(planId) {
     var d = PLAN_DEFS.find(function (x) { return x.id === planId; });
@@ -1591,10 +1591,10 @@
       '</div><button class="btn gold small-btn" data-action="go" data-view="plans">' +
       (cur ? 'View plans' : 'Get a plan') + '</button></div></div>';
   }
-  // Daily earning cap for a plan id (admin settings only;
-  // v60 hidden cap, UI shows Unlimited).
+  // Daily earning cap for a plan id (v72 plan-wise limit,
+  // shown to users; Watch Ads category stays Unlimited).
   function planDailyCap(planId) {
-    var base = S.settings.dailyEarningCap == null ? 500
+    var base = S.settings.dailyEarningCap == null ? 20
       : Number(S.settings.dailyEarningCap);
     if (!(base > 0)) return 0;
     var d = PLAN_DEFS.find(function (x) { return x.id === planId; });
@@ -1603,7 +1603,7 @@
     return v > 0 ? v : d.capDefault;
   }
   function planCapText(planId) {
-    return 'Daily limit: <b>Unlimited</b>';
+    return 'Daily limit: <b>' + money(planDailyCap(planId)) + '</b>';
   }
   function planWithdrawMax(planId) {
     var d = PLAN_DEFS.find(function (x) { return x.id === planId; });
@@ -1634,7 +1634,7 @@
       '<p class="small muted" style="margin:4px 0 12px">No extra bonus<br>' +
       '<b>' + plural(quizDailyLimitForPlan('free'), 'quiz') +
       '</b> a day • daily task limits <b>x1</b><br>' +
-      'Daily limit: <b>Unlimited</b><br>' +
+      planCapText('free') + '<br>' +
       'Earn free. Buy a plan to withdraw.</p>' +
       '<button class="btn plain block" disabled>' +
       (!cur ? 'Current plan: Free' : 'Free plan') + '</button></div>';
@@ -1735,10 +1735,16 @@
   }
   function capLine() {
     var earned = S.earnedToday || 0;
+    var cur = currentPlan();
+    // Server state carries the effective cap (admin override
+    // wins); fall back to the current plan's limit.
+    var cap = Number(S.dailyEarningCap) > 0
+      ? Number(S.dailyEarningCap)
+      : planDailyCap(cur ? cur.plan : 'free');
     return '<div class="card"><div class="row"><span class="ic">' + ICONS.target + '</span>' +
       '<div class="grow"><h3 style="margin:0">Today\'s earnings</h3>' +
       '<div class="small muted">' + money(earned) +
-      ' • Daily limit: <b>Unlimited</b></div></div></div></div>';
+      ' • Daily limit: <b>' + money(cap) + '</b></div></div></div></div>';
   }
 
   /* ---------------- Adsterra ads (v63) ----------------
@@ -3408,7 +3414,7 @@
         : '<div class="empty"><div class="big">No plan orders</div></div>') + '</div>';
   }
   // A user's effective daily earning limit: admin override when
-  // set, else the hidden daily cap.
+  // set, else the plan daily cap.
   function userDailyCap(u) {
     if (u.dailyCapOverride != null && Number(u.dailyCapOverride) > 0) {
       return Number(u.dailyCapOverride);
@@ -4035,7 +4041,7 @@
         ' step="' + (step || 'any') + '" required></label>';
     }
     return '<div class="card admin-settings"><h3>App settings</h3>' +
-      '<p class="muted small">Daily task limits below are the Free-plan (base) values — plan users get more (Plus x1.5, Pro and above x3, rounded up). Quiz has per-plan values below; Watch Ads cap is exact for everyone; the daily earning cap fields below are admin-only (users see Unlimited) and include plan/campaign bonus; withdraw maximum per plan is separate.</p>' +
+      '<p class="muted small">Daily task limits below are the Free-plan (base) values — plan users get more (Plus x1.5, Pro and above x3, rounded up). Quiz has per-plan values below; Watch Ads cap is exact for everyone; the daily earning cap fields below are plan-wise (Free 20, Plus 50, Pro 80, Premium 150, Ultra 250, Pro Ultra 400) and shown to users; they include plan/campaign bonus; withdraw maximum per plan is separate.</p>' +
       '<form data-form="settings">' +
       '<details class="admin-settings-section" open>' +
       '<summary>Rewards, limits, contests and plan prices</summary>' +
@@ -4095,12 +4101,12 @@
       numField('planProUltraBonusPercent', 'Pro Ultra plan bonus (%)', s.planProUltraBonusPercent == null ? 150 : s.planProUltraBonusPercent) +
       numField('planProUltraXdPrice', 'Pro Ultra XD plan price (৳)', s.planProUltraXdPrice == null ? 5000 : s.planProUltraXdPrice) +
       numField('planProUltraXdBonusPercent', 'Pro Ultra XD plan bonus (%)', s.planProUltraXdBonusPercent == null ? 200 : s.planProUltraXdBonusPercent) +
-      numField('dailyCapPlus', 'Daily earning limit — Plus (৳/day)', s.dailyCapPlus == null ? 500 : s.dailyCapPlus) +
-      numField('dailyCapPro', 'Daily earning limit — Pro (৳/day)', s.dailyCapPro == null ? 500 : s.dailyCapPro) +
-      numField('dailyCapPremium', 'Daily earning limit — Premium (৳/day)', s.dailyCapPremium == null ? 500 : s.dailyCapPremium) +
-      numField('dailyCapUltra', 'Daily earning limit — Ultra (৳/day)', s.dailyCapUltra == null ? 500 : s.dailyCapUltra) +
-      numField('dailyCapProUltra', 'Daily earning limit — Pro Ultra (৳/day)', s.dailyCapProUltra == null ? 500 : s.dailyCapProUltra) +
-      numField('dailyCapProUltraXd', 'Daily earning limit — Pro Ultra XD (৳/day)', s.dailyCapProUltraXd == null ? 500 : s.dailyCapProUltraXd) +
+      numField('dailyCapPlus', 'Daily earning limit — Plus (৳/day)', s.dailyCapPlus == null ? 190 : s.dailyCapPlus) +
+      numField('dailyCapPro', 'Daily earning limit — Pro (৳/day)', s.dailyCapPro == null ? 390 : s.dailyCapPro) +
+      numField('dailyCapPremium', 'Daily earning limit — Premium (৳/day)', s.dailyCapPremium == null ? 990 : s.dailyCapPremium) +
+      numField('dailyCapUltra', 'Daily earning limit — Ultra (৳/day)', s.dailyCapUltra == null ? 1990 : s.dailyCapUltra) +
+      numField('dailyCapProUltra', 'Daily earning limit — Pro Ultra (৳/day)', s.dailyCapProUltra == null ? 3990 : s.dailyCapProUltra) +
+      numField('dailyCapProUltraXd', 'Daily earning limit — Pro Ultra XD (৳/day)', s.dailyCapProUltraXd == null ? 8500 : s.dailyCapProUltraXd) +
       numField('withdrawMaxPlus', 'Maximum withdraw — Plus (৳)', s.withdrawMaxPlus == null ? 190 : s.withdrawMaxPlus) +
       numField('withdrawMaxPro', 'Maximum withdraw — Pro (৳)', s.withdrawMaxPro == null ? 390 : s.withdrawMaxPro) +
       numField('withdrawMaxPremium', 'Maximum withdraw — Premium (৳)', s.withdrawMaxPremium == null ? 990 : s.withdrawMaxPremium) +
@@ -4113,7 +4119,7 @@
       '<option value="0"' + (s.otpEnabled ? '' : ' selected') + '>Off — not set up yet</option>' +
       '<option value="1"' + (s.otpEnabled ? ' selected' : '') + '>On — send OTP by email</option></select></label>' +
       numField('planDurationDays', 'Plan duration (days)', s.planDurationDays == null ? 30 : s.planDurationDays, '1') +
-      numField('dailyEarningCap', 'Daily earning limit — Free (৳/day) — 0 means no cap', s.dailyEarningCap == null ? 500 : s.dailyEarningCap) +
+      numField('dailyEarningCap', 'Daily earning limit — Free (৳/day) — 0 means no cap', s.dailyEarningCap == null ? 20 : s.dailyEarningCap) +
       numField('taskCooldownSeconds', 'Gap between tasks (seconds) — 0 turns off', s.taskCooldownSeconds == null ? 10 : s.taskCooldownSeconds, '1') +
       numField('quizWrongLimit', 'Max wrong quiz answers per day — 0 turns off', s.quizWrongLimit == null ? 3 : s.quizWrongLimit, '1') +
       numField('refContestPrize1', 'Referral contest 1st prize (৳)', s.refContestPrize1 == null ? 300 : s.refContestPrize1) +

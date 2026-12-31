@@ -497,11 +497,12 @@
       planPlusBonusPercent: 10, planProBonusPercent: 25,
       planPremiumBonusPercent: 50, planUltraBonusPercent: 100,
       planProUltraBonusPercent: 150, planProUltraXdBonusPercent: 200,
-      // v60: one hidden daily earning cap for everyone
-      // (free + every plan); the UI shows Unlimited.
-      dailyCapPlus: 500, dailyCapPro: 500, dailyCapPremium: 500,
-      dailyCapUltra: 500, dailyCapProUltra: 500,
-      dailyCapProUltraXd: 500,
+      // v72: plan-wise daily earning limit, shown to users
+      // (Free = dailyEarningCap below). Watch Ads category
+      // still shows Unlimited (its own hidden cap).
+      dailyCapPlus: 190, dailyCapPro: 390, dailyCapPremium: 990,
+      dailyCapUltra: 1990, dailyCapProUltra: 3990,
+      dailyCapProUltraXd: 8500,
       // v51: exact withdraw amount per plan.
       withdrawMaxPlus: 190, withdrawMaxPro: 390,
       withdrawMaxPremium: 990, withdrawMaxUltra: 1990,
@@ -518,7 +519,7 @@
       otpEnabled: false,
       planDurationDays: 30, planPaymentNumber: '', planPaymentMethod: 'bKash',
       planBkashNumber: '', planNagadNumber: '',
-      dailyEarningCap: 500, withdrawMinAccountDays: 0,
+      dailyEarningCap: 20, withdrawMinAccountDays: 0, // v72 Free daily limit
       withdrawMinReferrals: 0, withdrawCooldownDays: 0,
       taskCooldownSeconds: 10, quizWrongLimit: 3,
       refContestPrize1: 300, refContestPrize2: 150, refContestPrize3: 75,
@@ -542,7 +543,7 @@
 
   function createDb() {
     return {
-      version: 26, settings: defaultSettings(), users: [], ledger: [],
+      version: 27, settings: defaultSettings(), users: [], ledger: [],
       referrals: [], claims: [], withdraws: [],
       quizQuestions: SEED_QUIZ.map(function (q, i) {
         return { id: 'quiz_' + (i + 1), question: q.question, options: q.options.slice(),
@@ -845,7 +846,18 @@
       db.settings.withdrawMaxUltra = 1990;
       db.settings.withdrawMaxProUltra = 3990;
     }
-    db.version = 26;
+    // v72: plan-wise daily limits (Free 20, Plus 190, Pro 390,
+    // Premium 990, Ultra 1990, Pro Ultra 3990, XD 8500); the UI
+    // shows the real limit. Watch Ads stays Unlimited.
+    if (oldVersion < 27) {
+      db.settings.dailyEarningCap = 20;
+      db.settings.dailyCapPlus = 190; db.settings.dailyCapPro = 390;
+      db.settings.dailyCapPremium = 990;
+      db.settings.dailyCapUltra = 1990;
+      db.settings.dailyCapProUltra = 3990;
+      db.settings.dailyCapProUltraXd = 8500;
+    }
+    db.version = 27;
     return db;
   }
 
@@ -1000,12 +1012,12 @@
     return null;
   }
   var PLANS = [
-    { id: 'plus', name: 'Plus', priceKey: 'planPlusPrice', bonusKey: 'planPlusBonusPercent', capKey: 'dailyCapPlus', capDefault: 500, withdrawMaxKey: 'withdrawMaxPlus', withdrawMaxDefault: 190 },
-    { id: 'pro', name: 'Pro', priceKey: 'planProPrice', bonusKey: 'planProBonusPercent', capKey: 'dailyCapPro', capDefault: 500, withdrawMaxKey: 'withdrawMaxPro', withdrawMaxDefault: 390 },
-    { id: 'premium', name: 'Premium', priceKey: 'planPremiumPrice', bonusKey: 'planPremiumBonusPercent', capKey: 'dailyCapPremium', capDefault: 500, withdrawMaxKey: 'withdrawMaxPremium', withdrawMaxDefault: 990 },
-    { id: 'ultra', name: 'Ultra', priceKey: 'planUltraPrice', bonusKey: 'planUltraBonusPercent', capKey: 'dailyCapUltra', capDefault: 500, withdrawMaxKey: 'withdrawMaxUltra', withdrawMaxDefault: 1990 },
-    { id: 'proultra', name: 'Pro Ultra', priceKey: 'planProUltraPrice', bonusKey: 'planProUltraBonusPercent', capKey: 'dailyCapProUltra', capDefault: 500, withdrawMaxKey: 'withdrawMaxProUltra', withdrawMaxDefault: 3990 },
-    { id: 'proultraxd', name: 'Pro Ultra XD', priceKey: 'planProUltraXdPrice', bonusKey: 'planProUltraXdBonusPercent', capKey: 'dailyCapProUltraXd', capDefault: 500, withdrawMaxKey: 'withdrawMaxProUltraXd', withdrawMaxDefault: 8500 }
+    { id: 'plus', name: 'Plus', priceKey: 'planPlusPrice', bonusKey: 'planPlusBonusPercent', capKey: 'dailyCapPlus', capDefault: 190, withdrawMaxKey: 'withdrawMaxPlus', withdrawMaxDefault: 190 },
+    { id: 'pro', name: 'Pro', priceKey: 'planProPrice', bonusKey: 'planProBonusPercent', capKey: 'dailyCapPro', capDefault: 390, withdrawMaxKey: 'withdrawMaxPro', withdrawMaxDefault: 390 },
+    { id: 'premium', name: 'Premium', priceKey: 'planPremiumPrice', bonusKey: 'planPremiumBonusPercent', capKey: 'dailyCapPremium', capDefault: 990, withdrawMaxKey: 'withdrawMaxPremium', withdrawMaxDefault: 990 },
+    { id: 'ultra', name: 'Ultra', priceKey: 'planUltraPrice', bonusKey: 'planUltraBonusPercent', capKey: 'dailyCapUltra', capDefault: 1990, withdrawMaxKey: 'withdrawMaxUltra', withdrawMaxDefault: 1990 },
+    { id: 'proultra', name: 'Pro Ultra', priceKey: 'planProUltraPrice', bonusKey: 'planProUltraBonusPercent', capKey: 'dailyCapProUltra', capDefault: 3990, withdrawMaxKey: 'withdrawMaxProUltra', withdrawMaxDefault: 3990 },
+    { id: 'proultraxd', name: 'Pro Ultra XD', priceKey: 'planProUltraXdPrice', bonusKey: 'planProUltraXdBonusPercent', capKey: 'dailyCapProUltraXd', capDefault: 8500, withdrawMaxKey: 'withdrawMaxProUltraXd', withdrawMaxDefault: 8500 }
   ];
   function planDef(planId) {
     return PLANS.find(function (x) { return x.id === planId; }) || null;
@@ -1044,8 +1056,9 @@
     var a = activePlan(db, user, now);
     return a ? a.id : 'free';
   }
-  // Daily earning cap (TK/day, admin-editable settings): v60 one
-  // hidden cap for free + every plan; UI shows Unlimited.
+  // Daily earning cap (TK/day, admin-editable settings): v72
+  // plan-wise limit (Free 20, Plus 190, Pro 390, Premium 990,
+  // Ultra 1990, Pro Ultra 3990, XD 8500), shown to users.
   // Plan/campaign bonus counts toward the cap
   // and is trimmed at it. Daily task-count limits scale by the
   // plan withdraw maximum /100, capped at x3 (Free x1, Plus x1.5,
@@ -4523,7 +4536,7 @@
   }
 
   function validateDb(db) {
-    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12 || db.version === 13 || db.version === 14 || db.version === 15 || db.version === 16 || db.version === 17 || db.version === 18 || db.version === 19 || db.version === 20 || db.version === 21 || db.version === 22 || db.version === 23 || db.version === 24 || db.version === 25 || db.version === 26) &&
+    return !!(db && (db.version === 1 || db.version === 2 || db.version === 3 || db.version === 4 || db.version === 5 || db.version === 6 || db.version === 7 || db.version === 8 || db.version === 9 || db.version === 10 || db.version === 11 || db.version === 12 || db.version === 13 || db.version === 14 || db.version === 15 || db.version === 16 || db.version === 17 || db.version === 18 || db.version === 19 || db.version === 20 || db.version === 21 || db.version === 22 || db.version === 23 || db.version === 24 || db.version === 25 || db.version === 26 || db.version === 27) &&
       Array.isArray(db.users) && Array.isArray(db.ledger) &&
       db.settings && Array.isArray(db.quizQuestions) && Array.isArray(db.adTasks) &&
       Array.isArray(db.ytTasks) && Array.isArray(db.withdraws) && Array.isArray(db.claims));
