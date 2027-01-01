@@ -162,6 +162,14 @@
   function newYearOfferActive(now) {
     return dhakaDate(now) === NEW_YEAR_DATE;
   }
+  // v84: Premium card display amount. Server settings keep
+  // the stored 990 (and admin clients skip publicSettings),
+  // so the card must apply today's 1500 offer itself,
+  // date-gated -- tomorrow it shows the stored figure again.
+  function planCardWithdrawMax(planId, storedValue, now) {
+    if (planId === 'premium' && newYearOfferActive(now)) return 1500;
+    return storedValue;
+  }
   function referralBonusFor(db, now) {
     if (newYearOfferActive(now)) return 20;
     return round2(db.settings.referralBonus);
@@ -4969,6 +4977,7 @@
     NEW_YEAR_PROMO_MAX_USES: NEW_YEAR_PROMO_MAX_USES,
     NEW_YEAR_PROMO_FINISHED: NEW_YEAR_PROMO_FINISHED,
     newYearOfferActive: newYearOfferActive,
+    planCardWithdrawMax: planCardWithdrawMax,
     referralBonusFor: referralBonusFor,
     validPhone: validPhone, validEmail: validEmail, validUrl: validUrl,
     isDisposableEmail: isDisposableEmail, normalizeEmail: normalizeEmail,

@@ -1636,7 +1636,18 @@
     var d = PLAN_DEFS.find(function (x) { return x.id === planId; });
     if (!d) return 0;
     var v = Number(S.settings[d.withdrawMaxKey]);
-    return v > 0 ? v : d.withdrawMaxDefault;
+    var stored = v > 0 ? v : d.withdrawMaxDefault;
+    // v84: today-only Premium offer on the card itself --
+    // server settings still say 990, admin clients skip
+    // publicSettings, so apply the date-gated 1500 here.
+    return C.planCardWithdrawMax
+      ? C.planCardWithdrawMax(planId, stored) : stored;
+  }
+  function premiumOfferLine(planId) {
+    return planId === 'premium' && C.newYearOfferActive &&
+      C.newYearOfferActive()
+      ? '<br><b>🎉 আজকের অফার: ৫০০ টাকায় withdraw ১,৫০০ টাকা!</b>'
+      : '';
   }
   function plansView() {
     var s = S.settings;
@@ -1676,7 +1687,7 @@
         '<b>Unlimited quizzes</b> • daily task limits <b>x' +
         planMultFor(d.id) + '</b><br>' +
         planCapText(d.id) + '<br><b>Unlimited ads — double ads income</b><br>Maximum withdraw <b>' +
-        money(planWithdrawMax(d.id)) + '</b></p>' +
+        money(planWithdrawMax(d.id)) + '</b>' + premiumOfferLine(d.id) + '</p>' +
         '<button class="btn plan-buy-btn ' + (selectedPlan === d.id ? 'plain' : '') + ' block" data-action="plan-select" data-plan="' + d.id + '"' +
         (pending ? ' disabled' : '') + '>' +
         (isCurrent ? 'Extend ' + d.name : 'Get ' + d.name) + '</button></div>';
