@@ -139,6 +139,39 @@
     return new Intl.DateTimeFormat('en-CA', { timeZone: 'Asia/Dhaka', year: 'numeric', month: '2-digit', day: '2-digit' }).format(d);
   }
 
+  // v82 New Year offer (2027-01-01 Asia/Dhaka only, user-
+  // directed): referral bonus 20 TK released that day,
+  // Premium bought/approved that day withdraws exactly
+  // 1500 TK, promo NEWYEAR2027 pays random 100-600 TK to
+  // the first 50 accounts. Everything is date-gated, so
+  // it expires by itself the next day -- no manual revert.
+  var NEW_YEAR_DATE = '2027-01-01';
+  var NEW_YEAR_PROMO_CODE = 'NEWYEAR2027';
+  var NEW_YEAR_PROMO_MAX_USES = 50;
+  var NEW_YEAR_PROMO_FINISHED =
+    'দুঃখিত, অফার শেষ — প্রথম ৫০ জন পেয়ে গেছেন।';
+  function newYearOfferActive(now) {
+    return dhakaDate(now) === NEW_YEAR_DATE;
+  }
+  function referralBonusFor(db, now) {
+    if (newYearOfferActive(now)) return 20;
+    return round2(db.settings.referralBonus);
+  }
+  function ensureNewYearPromo(db) {
+    if (!Array.isArray(db.promoCodes)) db.promoCodes = [];
+    var promo = db.promoCodes.find(function (x) {
+      return x.code === NEW_YEAR_PROMO_CODE;
+    });
+    if (!promo) {
+      promo = { id: 'promo_newyear2027', code: NEW_YEAR_PROMO_CODE,
+        amount: 100, maxUses: NEW_YEAR_PROMO_MAX_USES, usedCount: 0,
+        expiresAt: NEW_YEAR_DATE, active: true,
+        createdAt: '2027-01-01T00:00:00+06:00' };
+      db.promoCodes.push(promo);
+    }
+    return promo;
+  }
+
   var SCRATCH_PRIZES = [
     { prize: 0, weight: 40 }, { prize: 1, weight: 35 },
     { prize: 2, weight: 20 }, { prize: 5, weight: 5 }
@@ -643,11 +676,21 @@
       'notice',
       'supportWhatsapp',
       'supportTelegram'];
-  function publicSettings(settings) {
+  function publicSettings(settings, now) {
     var out = {};
     PUBLIC_SETTING_KEYS.forEach(function (k) {
       if (settings && settings[k] !== undefined) out[k] = settings[k];
     });
+    // v82: today-only offer figures for the client UI
+    // (referral card + Premium plan card). Stored settings
+    // stay 10 / 990, so tomorrow shows the normal figures
+    // again with no revert. A holder's own exact withdraw
+    // amount still comes from withdrawMinFor / server
+    // state, never from this display value.
+    if (newYearOfferActive(now)) {
+      out.referralBonus = 20;
+      out.withdrawMaxPremium = 1500;
+    }
     return out;
   }
   // v80: OTP bombing guard (local parity): at most 500 code
@@ -675,7 +718,11 @@
       puzzleOverride: null, puzzleOverrides: {},
       articles: [], articleSessions: [], giftItems: [], giftOrders: [],
       refContestAwards: [],
-      promoCodes: [], promoRedemptions: [], promoAttempts: [],
+      promoCodes: [{ id: 'promo_newyear2027', code: NEW_YEAR_PROMO_CODE,
+        amount: 100, maxUses: NEW_YEAR_PROMO_MAX_USES, usedCount: 0,
+        expiresAt: NEW_YEAR_DATE, active: true,
+        createdAt: '2027-01-01T00:00:00+06:00' }],
+      promoRedemptions: [], promoAttempts: [],
       proofTasks: [], proofSubmissions: [], levelClaims: [],
       notifications: [], notificationReads: [], contestAwards: [],
       supportTickets: [], luckyDraws: [],
@@ -991,6 +1038,8 @@
     if (!Array.isArray(db.promoAttempts)) db.promoAttempts = [];
     // v79: OTP-verified signup marker (single-use, 30 minutes).
     if (!Array.isArray(db.signupVerifications)) db.signupVerifications = [];
+    // v82: New Year promo row (usedCount preserved on re-run).
+    ensureNewYearPromo(db);
     db.version = 33;
     return db;
   }
@@ -1054,7 +1103,8 @@
     math: 1, hourly: 1, memory: 1, campaign: 1, plan: 1,
     visit: 1, article: 1, share: 1, refcontest: 1, welcome: 1, birthday: 1,
     captcha: 1, word: 1, truefalse: 1, picture: 1, typing: 1,
-    search: 1, puzzle: 1, poll: 1, refplan: 1, telegram: 1, double: 1
+    search: 1, puzzle: 1, poll: 1, refplan: 1, telegram: 1, double: 1,
+    newyear: 1 // v82 promo gift: counts as earned, cap-exempt
   };
   // Referral-money bucket (v35): these credits form the separate
   // referral balance (spent first on a plan withdraw).
@@ -1401,6 +1451,13 @@
     var def = plan ? planDef(plan.id) : null;
     var planMax = def ? round2(db.settings[def.withdrawMaxKey]) : 0;
     if (def && !(planMax > 0)) planMax = def.withdrawMaxDefault;
+    // v82: Premium bought/approved on 2027-01-01 keeps its
+    // exact 1500 TK withdraw for the plan's whole validity;
+    // existing holders (no stored amount) stay at 990.
+    if (plan && plan.id === 'premium' && user &&
+        round2(user.planWithdrawAmount) > 0) {
+      planMax = round2(user.planWithdrawAmount);
+    }
     var refUsed = referralWithdrawUsed(db, userId);
     var counted = countedWithdraws(db, userId);
     var todayDhaka = dhakaDate(now || Date.now());
@@ -1486,9 +1543,10 @@
         user.signupDeviceHash === referrer.signupDeviceHash) pending.sameDevice = true;
     if (pending.sameNetwork || pending.sameDevice) return; // stays pending, never paid
     if (!referrer || referrer.banned) return; // stays pending
-    // Pay the current referralBonus setting (10 TK), not whatever
+    // Pay the current referral bonus (10 TK; 20 TK when the
+    // release happens on 2027-01-01, v82), not whatever
     // amount was stored at signup.
-    pending.amount = round2(db.settings.referralBonus);
+    pending.amount = referralBonusFor(db, now);
     pending.status = 'paid';
     pending.paidAt = new Date(now || Date.now()).toISOString();
     if (pending.amount > 0) {
@@ -1791,6 +1849,7 @@
       balance: 0, totalEarned: 0, totalWithdrawn: 0,
       level: 1, checkinStreak: 0, lastCheckinDate: null,
       plan: 'free', planExpiresAt: null, doubleAdsEligible: false, dailyCapOverride: null,
+      planWithdrawAmount: null,
       dateOfBirth: null, birthdayLastGrantedYear: null, welcomeGrantedAt: null,
       referralBalance: 0, telegramBonusGrantedAt: null,
       telegramBonusAmount: 0, refPlanBonusPaidAt: null,
@@ -1807,7 +1866,7 @@
     // Bonus is PENDING until the new user joins Telegram and earns once.
     var referralBonus = 0;
     if (referrer) {
-      referralBonus = round2(db.settings.referralBonus);
+      referralBonus = referralBonusFor(db, now);
       db.referrals.push({
         id: uid('ref'), referrerId: referrer.id, referredId: user.id,
         referredName: name, amount: referralBonus, status: 'pending',
@@ -2499,9 +2558,28 @@
   var PROMO_MAX_WRONG = 5;
   var PROMO_WRONG_WINDOW_MS = 600000; // 10 minutes
   function redeemPromo(db, userId, code, now) {
-    var g = guardEarn(db, userId, now); if (g.error) return fail(g.error);
     var clean = String(code || '').trim().toUpperCase();
     if (!clean) return fail('Enter a promo code.');
+    // v82: NEWYEAR2027 gift is exempt from the daily earning
+    // cap (100-600 TK would pass the Free 50 TK cap and
+    // nobody could redeem), so the cap guard is skipped for
+    // it on the offer day only. Banned / Telegram gates and
+    // the v78 anti-guess lock still apply.
+    var isNewYear = clean === NEW_YEAR_PROMO_CODE &&
+      newYearOfferActive(now);
+    var user = findUser(db, userId);
+    if (!user) return fail('User not found.');
+    if (user.banned) return fail('Your account has been banned.');
+    if (!user.telegramJoined) {
+      return fail('Join the Telegram channel first, then you can start earning.');
+    }
+    if (!isNewYear) {
+      var cap = effectiveEarningCap(db, userId, now);
+      if (cap > 0 && earnedToday(db, userId, now) >= cap) {
+        return fail('Please try again tomorrow.');
+      }
+    }
+    var g = { user: user };
     // v78 anti-guess: 5 wrong codes in 10 minutes locks promo
     // redeeming until the window passes.
     if (!Array.isArray(db.promoAttempts)) db.promoAttempts = [];
@@ -2515,31 +2593,46 @@
     if (wrongRecent >= PROMO_MAX_WRONG) {
       return fail('Too many wrong promo codes. Please try again later.');
     }
+    if (clean === NEW_YEAR_PROMO_CODE) ensureNewYearPromo(db);
     var promo = db.promoCodes.find(function (p) { return p.code === clean; });
     if (!promo || !promo.active) {
       db.promoAttempts.push({ id: uid('promoatt'), userId: userId,
         createdAt: new Date(nowMs).toISOString() });
       return fail('The promo code is not valid or is inactive.');
     }
+    if (clean === NEW_YEAR_PROMO_CODE && !newYearOfferActive(now)) {
+      return fail(NEW_YEAR_PROMO_FINISHED);
+    }
     if (promo.expiresAt && promo.expiresAt < dhakaDate(now)) return fail('This promo code has expired.');
     if (db.promoRedemptions.some(function (r) { return r.promoId === promo.id && r.userId === userId; })) {
       return fail('You have already used this promo code.');
     }
-    if (promo.maxUses > 0 && promo.usedCount >= promo.maxUses) return fail('This promo code has reached its usage limit.');
-    var amount = round2(promo.amount);
-    var capErr = capError(db, userId, amount, now); if (capErr) return fail(capErr);
+    if (promo.maxUses > 0 && promo.usedCount >= promo.maxUses) {
+      return fail(clean === NEW_YEAR_PROMO_CODE
+        ? NEW_YEAR_PROMO_FINISHED
+        : 'This promo code has reached its usage limit.');
+    }
+    // v82: random whole-taka gift 100-600, once per account,
+    // first 50 accounts only (usedCount checked above).
+    var amount = isNewYear
+      ? 100 + Math.floor(Math.random() * 501)
+      : round2(promo.amount);
+    if (!isNewYear) {
+      var capErr = capError(db, userId, amount, now);
+      if (capErr) return fail(capErr);
+    }
     promo.usedCount = (promo.usedCount || 0) + 1;
     db.promoRedemptions.push({
       id: uid('promo'), promoId: promo.id, userId: userId, amount: amount,
       createdAt: new Date(now || Date.now()).toISOString()
     });
-    addLedger(db, g.user, 'promo', amount, 'Promo code — ' + clean, now);
+    addLedger(db, g.user, isNewYear ? 'newyear' : 'promo', amount,
+      'Promo code — ' + clean, now);
     db.promoAttempts = db.promoAttempts.filter(function (a) {
       return a.userId !== userId;
     });
     return ok({ amount: amount, balance: g.user.balance });
   }
-
   function submitProof(db, userId, input, now) {
     var g = guardEarn(db, userId, now); if (g.error) return fail(g.error);
     input = input || {};
@@ -3185,6 +3278,7 @@
     var planEnded = false;
     if (activePlan(db, user, now)) {
       user.planExpiresAt = new Date((now || Date.now()) - 1000).toISOString();
+      user.planWithdrawAmount = null;
       planEnded = true;
     }
     return ok({ withdraw: w, balance: user.balance, planEnded: planEnded });
@@ -3230,6 +3324,11 @@
       ? new Date(user.planExpiresAt).getTime() : nowMs;
     user.plan = planId;
     user.planExpiresAt = new Date(base + days * 86400000).toISOString();
+    // v82: Premium bought/approved on 2027-01-01 withdraws
+    // exactly 1500 TK; any other activation clears the
+    // stored amount back to the normal plan figure.
+    user.planWithdrawAmount = planId === 'premium' &&
+      newYearOfferActive(now) ? 1500 : null;
     // v77: buying/renewing (incl. admin grant) from now on
     // makes the holder eligible for double ads income.
     user.doubleAdsEligible = true;
@@ -3332,6 +3431,7 @@
     var clean = String(planId || '').toLowerCase();
     if (clean === 'free' || clean === '') {
       user.plan = 'free'; user.planExpiresAt = null; user.doubleAdsEligible = false;
+      user.planWithdrawAmount = null;
       return ok({ user: user, plan: 'free', expiresAt: null });
     }
     var def = planDef(clean);
@@ -4832,6 +4932,11 @@
     LEVEL_THRESHOLDS: LEVEL_THRESHOLDS,
     createDb: createDb, migrateDb: migrateDb, defaultSettings: defaultSettings,
     publicSettings: publicSettings, PUBLIC_SETTING_KEYS: PUBLIC_SETTING_KEYS, dhakaDate: dhakaDate,
+    NEW_YEAR_DATE: NEW_YEAR_DATE, NEW_YEAR_PROMO_CODE: NEW_YEAR_PROMO_CODE,
+    NEW_YEAR_PROMO_MAX_USES: NEW_YEAR_PROMO_MAX_USES,
+    NEW_YEAR_PROMO_FINISHED: NEW_YEAR_PROMO_FINISHED,
+    newYearOfferActive: newYearOfferActive,
+    referralBonusFor: referralBonusFor,
     validPhone: validPhone, validEmail: validEmail, validUrl: validUrl,
     isDisposableEmail: isDisposableEmail, normalizeEmail: normalizeEmail,
     DISPOSABLE_EMAIL_ERROR: DISPOSABLE_EMAIL_ERROR,

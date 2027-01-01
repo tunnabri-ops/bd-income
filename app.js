@@ -227,7 +227,8 @@
   var LEDGER_LABELS = {
     referral: 'Referral bonus', quiz: 'Quiz', ad: 'Watch ads', youtube: 'YouTube task',
     spin: 'Spin', checkin: 'Daily check-in', mission: 'Daily mission',
-    scratch: 'Scratch card', promo: 'Promo code', social: 'Social task',
+    scratch: 'Scratch card', promo: 'Promo code', newyear: 'New Year promo',
+    social: 'Social task',
     video: 'Watch video', proof: 'Proof task', level: 'Level bonus',
     commission: 'Referral commission', commission2: 'Level 2 commission',
     contest: 'Quiz contest', luckydraw: 'Lucky draw',
@@ -1581,7 +1582,9 @@
       '<div class="plan-offers">' +
       '<span class="plan-offer">১০০ টাকায় <b>১৯০ টাকা</b></span>' +
       '<span class="plan-offer">২০০ টাকায় <b>৩৯০ টাকা</b></span>' +
-      '<span class="plan-offer">৫০০ টাকায় <b>৯৯০ টাকা</b></span>' +
+      '<span class="plan-offer">৫০০ টাকায় <b>' +
+      (C.newYearOfferActive && C.newYearOfferActive()
+        ? '১,৫০০ টাকা (আজকের অফার)' : '৯৯০ টাকা') + '</b></span>' +
       '</div><div class="small muted" style="margin-top:6px">মেয়াদ <b>১ মাস</b> (1 month)</div></div>' +
       '<button class="btn gold plan-offer-btn" data-action="go" data-view="plans">View plans</button>' +
       '</div></div>';
