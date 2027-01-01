@@ -390,6 +390,9 @@
       referralWithdrawMin: 200,
       packageRequiredForWithdraw: me
         ? C.withdrawMinFor(db, me.id).packageRequiredForWithdraw : false,
+      newYearReferralWithdrawAmount: me
+        ? C.withdrawMinFor(db, me.id)
+            .newYearReferralWithdrawAmount : null,
       withdrawTodayUsed: me ? C.withdrawMinFor(db, me.id).withdrawTodayUsed : false,
       referralBalance: me ? C.balanceSplit(db, me.id).referralBalance : 0,
       workBalance: me ? C.balanceSplit(db, me.id).workBalance : 0,
@@ -603,6 +606,7 @@
       minWithdrawForUser: null, maxWithdrawForUser: null, hasWithdrawnBefore: false, planInfo: null,
       withdrawUnlockAt: null, withdrawLocked: false, referralWithdrawUsed: false, withdrawTodayUsed: false,
       referralWithdrawMin: 200, packageRequiredForWithdraw: false,
+      newYearReferralWithdrawAmount: null,
       referralBalance: 0, workBalance: 0,
       planRequiredLock: false,
       effectiveDailyLimits: null, earnedToday: 0, dailyEarningCap: 0,
@@ -664,6 +668,15 @@
       }
       if (state.packageRequiredForWithdraw === undefined) {
         state.packageRequiredForWithdraw = !planActive;
+      }
+      if (state.newYearReferralWithdrawAmount === undefined) {
+        // v83 fallback for an older server: today only
+        // (2027-01-01 Dhaka) no-plan referral withdraw 20.
+        var dhakaToday = new Intl.DateTimeFormat('en-CA',
+          { timeZone: 'Asia/Dhaka', year: 'numeric',
+            month: '2-digit', day: '2-digit' }).format(new Date());
+        state.newYearReferralWithdrawAmount = !planActive &&
+          dhakaToday === '2027-01-01' ? 20 : null;
       }
       if (state.withdrawUnlockAt === undefined) {
         var waitDays = state.settings.withdrawWaitDays == null
@@ -5818,7 +5831,14 @@
       var wInput = { method: get('method'), operator: get('operator'), number: get('number'), amount: Number(get('amount')) };
       // v71: package gate first, then method minimum
       // (bKash/Nagad 50 TK, recharge 20 TK). Server re-checks.
-      if (S && S.packageRequiredForWithdraw) {
+      // v83: today only, exactly 20 TK referral withdraw
+      // passes the gate without a package (recharge; the
+      // bKash/Nagad 50 TK minimum below still applies).
+      var newYearReferralWithdraw = S &&
+        S.newYearReferralWithdrawAmount != null &&
+        wInput.amount === S.newYearReferralWithdrawAmount;
+      if (S && S.packageRequiredForWithdraw &&
+          !newYearReferralWithdraw) {
         done(); toast(C.PACKAGE_REQUIRED_ERROR); return;
       }
       var wMethodError = C.withdrawMethodMinError

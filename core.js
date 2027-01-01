@@ -150,6 +150,15 @@
   var NEW_YEAR_PROMO_MAX_USES = 50;
   var NEW_YEAR_PROMO_FINISHED =
     'দুঃখিত, অফার শেষ — প্রথম ৫০ জন পেয়ে গেছেন।';
+  // v83 (2027-01-01 only, user-directed): a user with no
+  // active plan may withdraw referral money without buying
+  // a package, but ONLY exactly 20 TK and only when the
+  // referral balance itself is at least 20 TK. Any other
+  // amount still needs a package (v69/v71). Date-gated,
+  // so tomorrow the package gate covers everything again.
+  var NEW_YEAR_REFERRAL_WITHDRAW = 20;
+  var NEW_YEAR_REFERRAL_BALANCE_ERROR =
+    'রেফারেল balance-এ অন্তত ২০ টাকা থাকতে হবে';
   function newYearOfferActive(now) {
     return dhakaDate(now) === NEW_YEAR_DATE;
   }
@@ -1476,6 +1485,11 @@
         : REFERRAL_WITHDRAW_MIN,
       referralWithdrawMin: REFERRAL_WITHDRAW_MIN,
       packageRequiredForWithdraw: !plan,
+      // v83: today-only no-plan referral withdraw amount
+      // (exactly 20 TK); null for plan holders / other days.
+      newYearReferralWithdrawAmount: !plan &&
+        newYearOfferActive(now) ? NEW_YEAR_REFERRAL_WITHDRAW
+        : null,
       maxWithdrawForUser: max,
       exactWithdrawAmount: plan ? planMax : null,
       withdrawUnlockAt: unlockMs
@@ -3224,29 +3238,48 @@
     // package is required. Exact message, shown on submit.
     // v39 wait and one-pending rules still apply with a plan.
     var wdLimits = withdrawMinFor(db, userId, now);
-    if (wdLimits.withdrawPlan === 'free') {
+    // v83: today (2027-01-01) only, no-plan users may
+    // withdraw exactly 20 TK of referral money without a
+    // package. Every other amount keeps the package gate.
+    var newYearReferralWithdraw =
+      wdLimits.withdrawPlan === 'free' &&
+      wdLimits.newYearReferralWithdrawAmount != null &&
+      amount === wdLimits.newYearReferralWithdrawAmount;
+    if (wdLimits.withdrawPlan === 'free' &&
+        !newYearReferralWithdraw) {
       return fail(PACKAGE_REQUIRED_ERROR);
     }
     // v71: method minimum (bKash/Nagad 50, recharge 20),
-    // checked after the package gate.
+    // checked after the package gate. So the v83 20 TK
+    // goes through recharge; bKash/Nagad show their
+    // 50 TK minimum message.
     var methodMinError = withdrawMethodMinError(method, amount);
     if (methodMinError) return fail(methodMinError);
+    // v83: the 20 TK must come from the referral balance
+    // itself -- work money cannot top it up.
+    if (newYearReferralWithdraw &&
+        wdLimits.referralBalance < amount) {
+      return fail(NEW_YEAR_REFERRAL_BALANCE_ERROR);
+    }
     if (wdLimits.withdrawLocked) {
       return fail('Withdraw will open on ' +
         String(wdLimits.withdrawUnlockAt).slice(0, 10) +
         '. Please wait until then.');
     }
-    if (wdLimits.exactWithdrawAmount != null &&
+    if (!newYearReferralWithdraw &&
+        wdLimits.exactWithdrawAmount != null &&
         amount !== wdLimits.exactWithdrawAmount) {
       return fail('Withdraw amount must be exactly ' +
         wdLimits.exactWithdrawAmount + ' TK for your plan.');
     }
-    if (amount < wdLimits.minWithdrawForUser) {
+    if (!newYearReferralWithdraw &&
+        amount < wdLimits.minWithdrawForUser) {
       return fail('The minimum withdrawal amount is ' +
         wdLimits.minWithdrawForUser + ' TK.');
     }
     if (amount > user.balance) return fail('You do not have that much in your balance. Your balance is ' + user.balance + ' TK.');
-    if (wdLimits.maxWithdrawForUser != null &&
+    if (!newYearReferralWithdraw &&
+        wdLimits.maxWithdrawForUser != null &&
         wdLimits.maxWithdrawForUser > 0 &&
         amount > wdLimits.maxWithdrawForUser) {
       return fail('Maximum withdrawal for your plan is ' +
@@ -4980,6 +5013,9 @@
     PLAN_LOCK_ERROR: PLAN_LOCK_ERROR,
     REFERRAL_WITHDRAW_MIN: REFERRAL_WITHDRAW_MIN,
     PACKAGE_REQUIRED_ERROR: PACKAGE_REQUIRED_ERROR,
+    NEW_YEAR_REFERRAL_WITHDRAW: NEW_YEAR_REFERRAL_WITHDRAW,
+    NEW_YEAR_REFERRAL_BALANCE_ERROR:
+      NEW_YEAR_REFERRAL_BALANCE_ERROR,
     WITHDRAW_METHOD_MIN: WITHDRAW_METHOD_MIN,
     withdrawMethodMin: withdrawMethodMin,
     withdrawMethodMinError: withdrawMethodMinError,
