@@ -1596,7 +1596,7 @@
       '<span class="plan-offer">১০০ টাকায় <b>১৯০ টাকা</b></span>' +
       '<span class="plan-offer">২০০ টাকায় <b>৩৯০ টাকা</b></span>' +
       '<span class="plan-offer">৫০০ টাকায় <b>' +
-      (C.newYearOfferActive && C.newYearOfferActive()
+      (C.premiumOfferActive && C.premiumOfferActive()
         ? '১,৫০০ টাকা (আজকের অফার)' : '৯৯০ টাকা') + '</b></span>' +
       '</div><div class="small muted" style="margin-top:6px">মেয়াদ <b>১ মাস</b> (1 month)</div></div>' +
       '<button class="btn gold plan-offer-btn" data-action="go" data-view="plans">View plans</button>' +
@@ -1644,8 +1644,8 @@
       ? C.planCardWithdrawMax(planId, stored) : stored;
   }
   function premiumOfferLine(planId) {
-    return planId === 'premium' && C.newYearOfferActive &&
-      C.newYearOfferActive()
+    return planId === 'premium' && C.premiumOfferActive &&
+      C.premiumOfferActive()
       ? '<br><b>🎉 আজকের অফার: ৫০০ টাকায় withdraw ১,৫০০ টাকা!</b>'
       : '';
   }

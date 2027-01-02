@@ -162,12 +162,22 @@
   function newYearOfferActive(now) {
     return dhakaDate(now) === NEW_YEAR_DATE;
   }
+  // v85 (user-directed 2027-01-02): Premium 500 -> 1500
+  // offer ON again for 2027-01-02 only. ONLY the Premium
+  // offer extends -- referral 20, promo NEWYEAR2027 and
+  // the no-plan 20 TK referral withdraw stay 2027-01-01
+  // only (newYearOfferActive above). Tomorrow (01-03)
+  // Premium is back to 990 by itself, no manual revert.
+  var PREMIUM_OFFER_DATES = ['2027-01-01', '2027-01-02'];
+  function premiumOfferActive(now) {
+    return PREMIUM_OFFER_DATES.indexOf(dhakaDate(now)) >= 0;
+  }
   // v84: Premium card display amount. Server settings keep
   // the stored 990 (and admin clients skip publicSettings),
   // so the card must apply today's 1500 offer itself,
   // date-gated -- tomorrow it shows the stored figure again.
   function planCardWithdrawMax(planId, storedValue, now) {
-    if (planId === 'premium' && newYearOfferActive(now)) return 1500;
+    if (planId === 'premium' && premiumOfferActive(now)) return 1500;
     return storedValue;
   }
   function referralBonusFor(db, now) {
@@ -704,10 +714,9 @@
     // again with no revert. A holder's own exact withdraw
     // amount still comes from withdrawMinFor / server
     // state, never from this display value.
-    if (newYearOfferActive(now)) {
-      out.referralBonus = 20;
-      out.withdrawMaxPremium = 1500;
-    }
+    if (newYearOfferActive(now)) out.referralBonus = 20;
+    // v85: Premium offer also on 2027-01-02 (only Premium).
+    if (premiumOfferActive(now)) out.withdrawMaxPremium = 1500;
     return out;
   }
   // v80: OTP bombing guard (local parity): at most 500 code
@@ -3369,7 +3378,7 @@
     // exactly 1500 TK; any other activation clears the
     // stored amount back to the normal plan figure.
     user.planWithdrawAmount = planId === 'premium' &&
-      newYearOfferActive(now) ? 1500 : null;
+      premiumOfferActive(now) ? 1500 : null;
     // v77: buying/renewing (incl. admin grant) from now on
     // makes the holder eligible for double ads income.
     user.doubleAdsEligible = true;
@@ -4977,6 +4986,7 @@
     NEW_YEAR_PROMO_MAX_USES: NEW_YEAR_PROMO_MAX_USES,
     NEW_YEAR_PROMO_FINISHED: NEW_YEAR_PROMO_FINISHED,
     newYearOfferActive: newYearOfferActive,
+    premiumOfferActive: premiumOfferActive,
     planCardWithdrawMax: planCardWithdrawMax,
     referralBonusFor: referralBonusFor,
     validPhone: validPhone, validEmail: validEmail, validUrl: validUrl,
